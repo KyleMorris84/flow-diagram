@@ -693,3 +693,114 @@ test('arrows stay right-angled when created while zoomed in', async ({ page }) =
     }
   }
 });
+
+test.describe('export as image', () => {
+  /** Opens the dialog, sets options and downloads; returns the file's bytes and name. */
+  async function exportFile(page: Page, choose: (dialog: ReturnType<Page['getByRole']>) => Promise<void> = async () => {}) {
+    await page.getByRole('button', { name: 'Export as image' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export as image' });
+    await choose(dialog);
+    const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download' }).click()]);
+    const stream = await download.createReadStream();
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Uint8Array);
+    const data = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    chunks.reduce((offset, c) => (data.set(c, offset), offset + c.length), 0);
+    return { name: download.suggestedFilename(), data, text: new TextDecoder().decode(data), dialog };
+  }
+
+  /** Width and height from a PNG's header. */
+  const pngSize = (png: Uint8Array) => {
+    const view = new DataView(png.buffer, png.byteOffset);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  };
+
+  test('downloads the whole diagram as a 2× PNG sized to fit it', async ({ page }) => {
+    const { a, b } = await connectedPair(page);
+    const { name, data, text, dialog } = await exportFile(page);
+    await expect(dialog).toBeHidden();
+    expect(name).toMatch(/^diagram .+\.png$/);
+    expect(text.slice(1, 4)).toBe('PNG');
+    // Both boxes plus 24px padding on each side, at 2×.
+    const size = pngSize(data);
+    const expectedWidth = b.x + b.width - a.x + 48;
+    expect(Math.abs(size.width / 2 - expectedWidth)).toBeLessThanOrEqual(2);
+    expect(Math.abs(size.height / 2 - (a.height + 48))).toBeLessThanOrEqual(2);
+  });
+
+  test('SVG export holds the shapes, arrow, label and text, without selection chrome', async ({ page }) => {
+    const { a, edgeId } = await connectedPair(page);
+    await page.evaluate((id) => {
+      const s = (window as any).__diagram.getState();
+      s.setEdgeLabel(id, 'Yes');
+      s.selectOnly(s.nodes[0].id);
+    }, edgeId);
+    const { text: svg } = await exportFile(page, async (d) => {
+      await d.getByRole('button', { name: 'SVG' }).click();
+      await d.getByRole('button', { name: 'Whole diagram' }).click();
+    });
+    expect(svg.startsWith('<svg')).toBe(true);
+    expect(svg).toContain('shape-body');
+    expect(svg).toContain('flow-edge');
+    expect(svg).toContain('marker-end');
+    expect(svg).toContain('>Yes<');
+    expect(svg).toContain('>A<');
+    expect(svg).toContain('>B<');
+    expect(svg).not.toContain('react-flow__handle');
+    expect(svg).not.toContain('is-selected');
+    expect(svg).toContain('@font-face');
+    // The selection is back afterwards.
+    expect((await diagram(page)).nodes.find((n) => n.id === a.id)!.selected).toBe(true);
+  });
+
+  test('exports only the selection when asked', async ({ page }) => {
+    const { a } = await connectedPair(page);
+    await page.evaluate((id) => (window as any).__diagram.getState().selectOnly(id), a.id);
+    const { text: svg } = await exportFile(page, async (d) => {
+      await expect(d.getByRole('button', { name: 'Selection' })).toHaveAttribute('aria-pressed', 'true');
+      await d.getByRole('button', { name: 'SVG' }).click();
+    });
+    expect(svg).toContain('>A<');
+    expect(svg).not.toContain('>B<');
+    expect(svg).not.toContain('flow-edge');
+  });
+
+  test('transparent background, and a grid when there is one', async ({ page }) => {
+    await connectedPair(page);
+    const plain = await exportFile(page, async (d) => {
+      await d.getByRole('button', { name: 'SVG' }).click();
+      await d.getByRole('checkbox', { name: 'Fill' }).uncheck();
+    });
+    expect(plain.text).not.toMatch(/<svg[^>]*><rect/);
+
+    const grid = await exportFile(page, async (d) => {
+      await d.getByRole('checkbox', { name: 'Fill' }).check();
+      await d.getByRole('checkbox', { name: 'Grid' }).check();
+    });
+    const svg = grid.text;
+    expect(svg).toMatch(/<svg[^>]*><rect width="100%" height="100%" fill="[^"]+"\/>/);
+    expect(svg).toContain('id="export-grid"');
+  });
+
+  test('Copy puts a PNG on the clipboard', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await connectedPair(page);
+    await page.getByRole('button', { name: 'Export as image' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export as image' });
+    await dialog.getByRole('button', { name: 'Copy' }).click();
+    await expect(dialog.getByRole('status')).toHaveText(/Copied a \d+ × \d+ px image/);
+    const types = await page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types));
+    expect(types).toContain('image/png');
+  });
+
+  test('Ctrl+Shift+E opens the dialog and Escape closes it', async ({ page }) => {
+    await connectedPair(page);
+    await page.keyboard.press('Control+Shift+E');
+    const dialog = page.getByRole('dialog', { name: 'Export as image' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Delete'); // must not delete anything behind the dialog
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect((await diagram(page)).nodes).toHaveLength(2);
+  });
+});

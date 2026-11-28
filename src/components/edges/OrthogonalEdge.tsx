@@ -195,6 +195,7 @@ function EdgeLabel({ id, anchor, label, offset, selected }: EdgeLabelProps) {
     <EdgeLabelRenderer>
       <div
         className={['edge-label', 'nodrag', 'nopan', selected && 'is-selected', editing && 'is-editing'].filter(Boolean).join(' ')}
+        data-edge-id={id}
         style={{ transform }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

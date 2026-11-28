@@ -64,6 +64,8 @@ interface DiagramState extends Snapshot {
   hoveredId: string | null;
   /** A node drag is in progress. */
   isDragging: boolean;
+  /** The "Export as image" dialog is showing. */
+  exportOpen: boolean;
   past: Snapshot[];
   future: Snapshot[];
   pending: Snapshot | null;
@@ -76,6 +78,7 @@ interface DiagramState extends Snapshot {
   setSnapDisabled: (disabled: boolean) => void;
   setHoveredId: (id: string | null) => void;
   setDragging: (dragging: boolean) => void;
+  setExportOpen: (open: boolean) => void;
   clearGuides: () => void;
 
   addBox: (center: XYPosition, shape?: ShapeType) => string;
@@ -284,6 +287,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     snapDisabled: false,
     hoveredId: null,
     isDragging: false,
+    exportOpen: false,
     past: [],
     future: [],
     pending: null,
@@ -387,6 +391,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (get().hoveredId !== hoveredId) set({ hoveredId });
     },
     setDragging: (isDragging) => set({ isDragging }),
+    setExportOpen: (exportOpen) => set({ exportOpen }),
     clearGuides: () => set({ guides: [], spacings: [] }),
 
     addBox: (center, shape = 'process') => {

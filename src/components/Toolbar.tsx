@@ -15,6 +15,8 @@ export default function Toolbar() {
   const redo = useDiagram((s) => s.redo);
   const canUndo = useDiagram((s) => s.past.length > 0);
   const canRedo = useDiagram((s) => s.future.length > 0);
+  const hasNodes = useDiagram((s) => s.nodes.length > 0);
+  const setExportOpen = useDiagram((s) => s.setExportOpen);
 
   const addAtCentre = (shape: ShapeType) => {
     addBox(screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }), shape);
@@ -52,6 +54,21 @@ export default function Toolbar() {
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path d="m12.5 5 4 4-4 4" />
           <path d="M16 9H8a4.5 4.5 0 0 0 0 9h2" />
+        </svg>
+      </button>
+      <span className="toolbar-divider" />
+      <button
+        type="button"
+        className="tool"
+        onClick={() => setExportOpen(true)}
+        disabled={!hasNodes}
+        title="Export as image (Ctrl+Shift+E)"
+        aria-label="Export as image"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 3v9" />
+          <path d="m6.5 8.5 3.5 3.5 3.5-3.5" />
+          <path d="M4 13v2.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V13" />
         </svg>
       </button>
     </div>

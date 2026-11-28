@@ -7,6 +7,7 @@ import {
   ReactFlow,
   useConnection,
   useReactFlow,
+  ViewportPortal,
   type Edge,
   type FinalConnectionState,
   type IsValidConnection,
@@ -223,6 +224,7 @@ export default function Canvas() {
           { label: 'Paste', shortcut: 'Ctrl+V', disabled: !s.clipboard, onSelect: s.paste },
           { label: 'Select all', shortcut: 'Ctrl+A', disabled: s.nodes.length === 0, onSelect: s.selectAll },
           { label: 'Fit to screen', disabled: s.nodes.length === 0, onSelect: () => fitView({ padding: 0.2, maxZoom: 1, duration: 300 }) },
+          { label: 'Export as image…', shortcut: 'Ctrl+Shift+E', disabled: s.nodes.length === 0, onSelect: () => s.setExportOpen(true) },
         ];
       case 'node': {
         const node = s.nodes.find((n) => n.id === menu.id);
@@ -273,7 +275,6 @@ export default function Canvas() {
         useDiagram.getState().addBox(screenToFlowPosition({ x: e.clientX, y: e.clientY }), shape);
       }}
     >
-      <ArrowMarkers />
       <ReactFlow<BoxNodeType, FlowEdge>
         nodes={nodes}
         edges={displayEdges}
@@ -324,6 +325,11 @@ export default function Canvas() {
         colorMode="system"
         attributionPosition="top-right"
       >
+        {/* Inside the viewport so image exports (which copy the viewport) include the arrowheads. */}
+        <ViewportPortal>
+          <ArrowMarkers />
+        </ViewportPortal>
+        {/* GRID_GAP / GRID_DOT_RADIUS in exportImage.ts match this. */}
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} />
         <Controls position="bottom-left" showInteractive={false} fitViewOptions={{ padding: 0.2, maxZoom: 1, duration: 300 }} />
         <AlignmentGuides />
