@@ -19,12 +19,14 @@ export function useKeyboardShortcuts() {
       if (isTypingTarget(e.target)) return;
 
       const state = useDiagram.getState();
-      if (state.editingId) {
-        // A box is in edit mode but its editor lost focus (e.g. a key arrived before it
+      if (state.editingId || state.editingEdgeId) {
+        // Something is in edit mode but its editor lost focus (e.g. a key arrived before it
         // could focus): give focus back so the keystroke lands in the text, not a shortcut.
-        const editor = document.querySelector<HTMLElement>('.box-editor');
-        if (e.key === 'Escape' || !editor) state.stopEditing();
-        else editor.focus();
+        const editor = document.querySelector<HTMLElement>('.inline-editor');
+        if (e.key === 'Escape' || !editor) {
+          state.stopEditing();
+          state.stopEditingLabel();
+        } else editor.focus();
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
@@ -53,15 +55,22 @@ export function useKeyboardShortcuts() {
       } else if (e.key === 'Escape') {
         state.clearSelection();
       } else if (!mod && !e.altKey) {
-        const selected = state.nodes.filter((n) => n.selected);
-        if (selected.length !== 1) return;
+        // Enter/F2 edits the selected box or arrow label; typing replaces its text.
+        const nodes = state.nodes.filter((n) => n.selected);
+        const edges = state.edges.filter((ed) => ed.selected);
+        const start =
+          nodes.length === 1 && edges.length === 0
+            ? (text?: string) => state.startEditing(nodes[0].id, text)
+            : nodes.length === 0 && edges.length === 1
+              ? (text?: string) => state.startEditingLabel(edges[0].id, text)
+              : null;
+        if (!start) return;
         if (e.key === 'Enter' || e.key === 'F2') {
           e.preventDefault();
-          state.startEditing(selected[0].id);
+          start();
         } else if (e.key.length === 1 && e.key !== ' ') {
-          // Start typing on a selected box to replace its text.
           e.preventDefault();
-          state.startEditing(selected[0].id, e.key);
+          start(e.key);
         }
       }
     };

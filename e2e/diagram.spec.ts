@@ -132,11 +132,36 @@ test('connects boxes by dropping anywhere on the target, and the arrow follows w
   expect(d.edges[0]).toMatchObject({ source: a.id, target: b.id, sourceHandle: 's-right', targetHandle: 't-left' });
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
 
-  // Move B below A: the arrow stays connected and switches to bottom→top.
+  // Dragged-out arrows are locked at both ends: from the dot it started at, into the side facing it.
+  expect((await edgeData(page)).data).toEqual({ sourceSide: 'right', targetSide: 'left' });
+
+  // Move B below A: the arrow stays connected and keeps its connection points.
   await drag(page, cb, { x: ca.x, y: ca.y + 250 });
   d = await diagram(page);
   expect(d.edges).toHaveLength(1);
-  expect(d.edges[0]).toMatchObject({ sourceHandle: 's-bottom', targetHandle: 't-top' });
+  expect(d.edges[0]).toMatchObject({ sourceHandle: 's-right', targetHandle: 't-left' });
+});
+
+test('dropping a new arrow exactly on a connection dot locks it to that dot', async ({ page }) => {
+  await addBoxAt(page, 300, 300, 'A');
+  await addBoxAt(page, 700, 300, 'B');
+  const [a, b] = (await diagram(page)).nodes;
+  const ca = await centerOf(page, a.id);
+  await page.mouse.move(ca.x, ca.y);
+  const from = (await nodeLocator(page, a.id).locator('.react-flow__handle-bottom.source').boundingBox())!;
+  const to = (await nodeLocator(page, b.id).locator('.react-flow__handle-top.source').boundingBox())!;
+  await drag(page, { x: from.x + from.width / 2, y: from.y + from.height / 2 }, { x: to.x + to.width / 2, y: to.y + to.height / 2 });
+  expect(await edgeData(page)).toMatchObject({
+    data: { sourceSide: 'bottom', targetSide: 'top' },
+    sourceHandle: 's-bottom',
+    targetHandle: 't-top',
+  });
+  // Arrows from the + buttons stay automatic.
+  await page.mouse.move(ca.x, ca.y);
+  await page.getByRole('button', { name: 'Add connected box left' }).click();
+  await page.keyboard.press('Escape');
+  const edges = await page.evaluate(() => (window as any).__diagram.getState().edges.map((e: any) => e.data ?? null));
+  expect(edges[1]).toBeNull();
 });
 
 test('quick-add button creates a connected box one gap away', async ({ page }) => {
@@ -435,4 +460,236 @@ test.describe('visual regressions', () => {
     const start = d!.trim().split(/[ML ,]+/).filter(Boolean).map(Number).slice(0, 2)[1];
     expect(start).toBeCloseTo(a.y + a.height, 0);
   });
+});
+
+/** Two connected boxes side by side; returns their ids and the edge id. */
+async function connectedPair(page: Page, gap = 300) {
+  await addBoxAt(page, 400, 300, 'A');
+  await addBoxAt(page, 400 + gap, 300, 'B');
+  const [a, b] = (await diagram(page)).nodes;
+  const edgeId = await page.evaluate(([x, y]) => {
+    const s = (window as any).__diagram.getState();
+    s.connect(x, y);
+    s.clearSelection();
+    return (window as any).__diagram.getState().edges[0].id as string;
+  }, [a.id, b.id]);
+  return { a, b, edgeId };
+}
+
+async function edgeData(page: Page) {
+  return page.evaluate(() => {
+    const e = (window as any).__diagram.getState().edges[0];
+    return { data: e.data ?? null, targetHandle: e.targetHandle, sourceHandle: e.sourceHandle };
+  });
+}
+
+/** Polyline points of the first arrow's path (corners only). */
+async function routePoints(page: Page) {
+  const d = (await page.locator('.react-flow__edge-path').first().getAttribute('d'))!;
+  const nums = d.replace(/[MLQ]/g, ' ').trim().split(/[\s,]+/).map(Number);
+  const pts: { x: number; y: number }[] = [];
+  for (let i = 0; i < nums.length; i += 2) pts.push({ x: nums[i], y: nums[i + 1] });
+  return pts;
+}
+
+test.describe('arrow labels', () => {
+  test('double-click an arrow to add a label that sits above it', async ({ page }) => {
+    const { a } = await connectedPair(page);
+    const path = page.locator('.react-flow__edge').first();
+    const box = (await path.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.type('Yes');
+    await page.keyboard.press('Escape');
+
+    expect((await edgeData(page)).data).toEqual({ label: 'Yes' });
+    const label = (await page.locator('.edge-label').boundingBox())!;
+    const lineY = (await centerOf(page, a.id)).y;
+    expect(label.y + label.height).toBeLessThanOrEqual(lineY);
+    expect(label.y + label.height).toBeGreaterThan(lineY - 15);
+  });
+
+  test('labels can be dragged, and keep their offset when shapes move', async ({ page }) => {
+    const { b, edgeId } = await connectedPair(page);
+    await page.evaluate((id) => (window as any).__diagram.getState().setEdgeLabel(id, 'Moved'), edgeId);
+    const label = page.locator('.edge-label');
+    const before = (await label.boundingBox())!;
+    await drag(page, { x: before.x + before.width / 2, y: before.y + before.height / 2 }, { x: before.x + before.width / 2 + 30, y: before.y + before.height / 2 - 40 });
+    expect((await edgeData(page)).data.labelOffset).toEqual({ x: 30, y: -40 });
+
+    // Undo restores the original position in one step.
+    await page.keyboard.press('Control+z');
+    expect((await edgeData(page)).data.labelOffset).toBeUndefined();
+    await page.keyboard.press('Control+y');
+
+    // Moving a shape moves the label with the arrow.
+    const cb = await centerOf(page, b.id);
+    const labelBefore = (await label.boundingBox())!;
+    await drag(page, cb, { x: cb.x + 100, y: cb.y });
+    const labelAfter = (await label.boundingBox())!;
+    expect(labelAfter.x).toBeGreaterThan(labelBefore.x + 20);
+  });
+});
+
+test.describe('pinned connection points', () => {
+  test('dragging an arrow end onto a connection point locks it there', async ({ page }) => {
+    const { a, b, edgeId } = await connectedPair(page);
+    await page.evaluate((id) => (window as any).__diagram.getState().selectEdgeOnly(id), edgeId);
+    const end = (await page.locator('.react-flow__edgeupdater-target').boundingBox())!;
+    const dot = (await nodeLocator(page, b.id).locator('.react-flow__handle-bottom.source').boundingBox())!;
+    await drag(page, { x: end.x + end.width / 2, y: end.y + end.height / 2 }, { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 });
+    expect(await edgeData(page)).toMatchObject({ data: { targetSide: 'bottom' }, targetHandle: 't-bottom' });
+
+    // Move B to the far left of A: the arrow keeps entering B from the bottom...
+    const cb = await centerOf(page, b.id);
+    await drag(page, cb, { x: cb.x - 600, y: cb.y + 40 });
+    expect((await edgeData(page)).targetHandle).toBe('t-bottom');
+
+    // ...and its route goes around both boxes rather than through them.
+    const pts = await routePoints(page);
+    const d = await diagram(page);
+    for (const n of d.nodes) {
+      const inner = { x: n.x + 2, y: n.y + 2, w: n.width - 4, h: n.height - 4 };
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p = pts[i];
+        const q = pts[i + 1];
+        const crosses =
+          Math.max(p.x, q.x) > inner.x && Math.min(p.x, q.x) < inner.x + inner.w &&
+          Math.max(p.y, q.y) > inner.y && Math.min(p.y, q.y) < inner.y + inner.h;
+        expect(crosses, `segment ${i} crosses ${n.text}`).toBe(false);
+      }
+    }
+    expect(a.id).toBeTruthy();
+  });
+
+  test('dropping an arrow end on the middle of a shape makes it automatic again', async ({ page }) => {
+    const { b, edgeId } = await connectedPair(page);
+    await page.evaluate((id) => {
+      const s = (window as any).__diagram.getState();
+      s.reconnect(id, 'target', s.edges[0].target, 'bottom');
+      s.selectEdgeOnly(id);
+    }, edgeId);
+    await expect(page.locator('.react-flow__edge.pinned-target')).toHaveCount(1);
+    const end = (await page.locator('.react-flow__edgeupdater-target').boundingBox())!;
+    const cb = await centerOf(page, b.id);
+    await drag(page, { x: end.x + end.width / 2, y: end.y + end.height / 2 }, { x: cb.x + 10, y: cb.y });
+    expect((await edgeData(page)).data).toBeNull();
+    expect((await edgeData(page)).targetHandle).toBe('t-left');
+  });
+
+  test('right-click → Reset connection points', async ({ page }) => {
+    const { edgeId } = await connectedPair(page);
+    await page.evaluate((id) => {
+      const s = (window as any).__diagram.getState();
+      s.reconnect(id, 'source', s.edges[0].source, 'top');
+    }, edgeId);
+    const box = (await page.locator('.react-flow__edge').first().boundingBox())!;
+    // Right-click on the arrow's horizontal run.
+    const pts = await routePoints(page);
+    const seg = pts.findIndex((p, i) => i < pts.length - 1 && p.y === pts[i + 1].y && Math.abs(p.x - pts[i + 1].x) > 40);
+    const vp = await page.locator('.react-flow__viewport').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform));
+    const mx = ((pts[seg].x + pts[seg + 1].x) / 2) * vp.a + vp.e;
+    const my = pts[seg].y * vp.d + vp.f;
+    expect(box).toBeTruthy();
+    await page.mouse.click(mx, my, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Reset connection points' }).click();
+    expect((await edgeData(page)).data).toBeNull();
+  });
+});
+
+test.describe('quick-add shape menu', () => {
+  test('resting on + shows a shape menu with the default highlighted', async ({ page }) => {
+    await addBoxAt(page, 400, 300, 'Ok?', 'Decision');
+    const [d] = (await diagram(page)).nodes;
+    const c = await centerOf(page, d.id);
+    await page.mouse.move(c.x, c.y);
+    const plus = page.getByRole('button', { name: 'Add connected box right' });
+    await plus.hover();
+    const menu = page.getByRole('group', { name: 'Add shape right' });
+    await expect(menu).toBeVisible();
+    // Decisions lead to a Process box by default.
+    await expect(menu.locator('.is-current')).toHaveAttribute('aria-label', 'Process');
+    await menu.getByRole('button', { name: 'Database' }).click();
+    await page.keyboard.press('Escape');
+    const nodes = (await diagram(page)).nodes;
+    expect(nodes.map((n) => n.shape)).toEqual(['decision', 'database']);
+  });
+
+  test('a quick click on + still adds the default shape straight away', async ({ page }) => {
+    await addBoxAt(page, 400, 300, 'Start', 'Start / End');
+    const [n] = (await diagram(page)).nodes;
+    const c = await centerOf(page, n.id);
+    await page.mouse.move(c.x, c.y);
+    await page.getByRole('button', { name: 'Add connected box bottom' }).click();
+    await page.keyboard.press('Escape');
+    expect((await diagram(page)).nodes.map((x) => x.shape)).toEqual(['terminator', 'terminator']);
+  });
+});
+
+test('spellcheck is off in every text editor', async ({ page }) => {
+  const { edgeId } = await connectedPair(page);
+  await nodeLocator(page, (await diagram(page)).nodes[0].id).dblclick();
+  await expect(page.getByRole('textbox', { name: 'Box text' })).toHaveAttribute('spellcheck', 'false');
+  await page.keyboard.press('Escape');
+  await page.evaluate((id) => (window as any).__diagram.getState().startEditingLabel(id), edgeId);
+  await expect(page.getByRole('textbox', { name: 'Arrow label' })).toHaveAttribute('spellcheck', 'false');
+});
+
+test('a box added from a Start/End keeps its gap and a right-angled arrow when its text gets long', async ({ page }) => {
+  await addBoxAt(page, 300, 300, 'Start', 'Start / End');
+  const [start] = (await diagram(page)).nodes;
+  const c = await centerOf(page, start.id);
+  await page.mouse.move(c.x, c.y);
+  await page.getByRole('button', { name: 'Add connected box right' }).hover();
+  await page.getByRole('group', { name: 'Add shape right' }).getByRole('button', { name: 'Process' }).click();
+  await page.keyboard.type('Pull tasks from AireFlow and then do several other things');
+  await page.keyboard.press('Escape');
+  const [a, b] = (await diagram(page)).nodes;
+  expect(b.x - (a.x + a.width)).toBe(80);
+  const pts = await routePoints(page);
+  for (let i = 1; i < pts.length; i++) {
+    expect(pts[i].x === pts[i - 1].x || pts[i].y === pts[i - 1].y, `segment ${i} is diagonal`).toBe(true);
+  }
+});
+
+test('right-click an arrow to make it double-headed, and back', async ({ page }) => {
+  const { a } = await connectedPair(page);
+  const pts = await routePoints(page);
+  const vp = await page.locator('.react-flow__viewport').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform));
+  const mid = { x: ((pts[0].x + pts[pts.length - 1].x) / 2) * vp.a + vp.e, y: pts[0].y * vp.d + vp.f };
+
+  await page.mouse.click(mid.x, mid.y, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Make double-headed' }).click();
+  const path = page.locator('.react-flow__edge-path').first();
+  await expect(path).toHaveAttribute('marker-start', /flow-arrow/);
+  // The line now starts inside the source arrowhead, whose tip sits on the source's edge.
+  const start = (await routePoints(page))[0];
+  expect(start.x - (a.x + a.width)).toBe(6);
+
+  await page.mouse.click(mid.x, mid.y, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Make single-headed' }).click();
+  await expect(path).not.toHaveAttribute('marker-start', /flow-arrow/);
+});
+
+test('arrows stay right-angled when created while zoomed in', async ({ page }) => {
+  // Zooming makes React Flow report positions with floating-point noise (359.99995 for 360).
+  for (const scroll of [-300, -137, -420, 260]) {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.getByRole('button', { name: 'Add Start / End' }).click();
+    await page.keyboard.type('Start');
+    await page.keyboard.press('Escape');
+    await page.mouse.move(640, 360);
+    await page.mouse.wheel(0, scroll);
+    await page.waitForTimeout(250);
+    const [n] = (await diagram(page)).nodes;
+    const c = await centerOf(page, n.id);
+    await page.mouse.move(c.x, c.y);
+    await page.getByRole('button', { name: 'Add connected box right' }).click();
+    await page.keyboard.press('Escape');
+    const pts = await routePoints(page);
+    for (let i = 1; i < pts.length; i++) {
+      const level = Math.abs(pts[i].x - pts[i - 1].x) < 0.01 || Math.abs(pts[i].y - pts[i - 1].y) < 0.01;
+      expect(level, `zoom scroll ${scroll}: segment ${i} is diagonal`).toBe(true);
+    }
+  }
 });

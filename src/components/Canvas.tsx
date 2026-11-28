@@ -7,7 +7,6 @@ import {
   ReactFlow,
   useConnection,
   useReactFlow,
-  type Connection,
   type Edge,
   type FinalConnectionState,
   type IsValidConnection,
@@ -16,7 +15,9 @@ import {
 import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import type { ShapeType } from '../geometry/shapes';
-import { shapeOf, useDiagram, type BoxNode as BoxNodeType, type FlowEdge } from '../store/diagramStore';
+import type { Side } from '../geometry/types';
+import { pickSides } from '../geometry/anchors';
+import { nodeRect, shapeOf, useDiagram, type BoxNode as BoxNodeType, type FlowEdge } from '../store/diagramStore';
 import AlignmentGuides from './AlignmentGuides';
 import ContextMenu, { type MenuEntry, type MenuItem } from './ContextMenu';
 import OrthogonalEdge, { ArrowMarkers } from './edges/OrthogonalEdge';
@@ -42,6 +43,20 @@ function pointerOf(event: MouseEvent | TouchEvent): PointerLike {
   return 'changedTouches' in event ? event.changedTouches[0] : event;
 }
 
+/**
+ * The connection dot under the pointer, if any: dropping an arrow end exactly
+ * on one pins the arrow to that side.
+ */
+function handleAt({ clientX, clientY }: PointerLike): { nodeId: string; side: Side } | null {
+  for (const el of document.elementsFromPoint(clientX, clientY)) {
+    const handle = el.closest<HTMLElement>('.react-flow__handle.handle');
+    const nodeId = handle?.dataset.nodeid;
+    const side = handle?.dataset.handleid?.slice(2) as Side | undefined;
+    if (nodeId && side) return { nodeId, side };
+  }
+  return null;
+}
+
 /** The id of the box under the pointer, if any (used for "drop anywhere on the box"). */
 function nodeIdAt({ clientX, clientY }: PointerLike, exclude?: string): string | null {
   for (const el of document.elementsFromPoint(clientX, clientY)) {
@@ -54,7 +69,8 @@ function nodeIdAt({ clientX, clientY }: PointerLike, exclude?: string): string |
 const isValidConnection: IsValidConnection<FlowEdge> = (c) => c.source !== c.target;
 
 function blurEditor() {
-  if (useDiagram.getState().editingId && document.activeElement instanceof HTMLElement) {
+  const { editingId, editingEdgeId } = useDiagram.getState();
+  if ((editingId || editingEdgeId) && document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
 }
@@ -73,6 +89,15 @@ export default function Canvas() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const rightDownAt = useRef<PointerLike | null>(null);
   const [hadNodesOnLoad] = useState(() => nodes.length > 0);
+  // Mark pinned ends so the selected arrow's end handles can show which ends are locked.
+  const displayEdges = useMemo(
+    () =>
+      edges.map((e) => {
+        const className = [e.data?.sourceSide && 'pinned-source', e.data?.targetSide && 'pinned-target'].filter(Boolean).join(' ');
+        return className ? { ...e, className } : e;
+      }),
+    [edges],
+  );
 
   useKeyboardShortcuts();
 
@@ -86,28 +111,50 @@ export default function Canvas() {
   };
 
   // --- Connecting -----------------------------------------------------------
-  const onConnect = useCallback((c: Connection) => useDiagram.getState().connect(c.source, c.target), []);
+  // New arrows are handled entirely in onConnectEnd, which knows exactly where they were dropped.
+  // (React Flow still calls onConnect when snapping to a dot, so it must exist.)
+  const onConnect = useCallback(() => {}, []);
 
-  const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
-    if (state.isValid || !state.fromNode) return;
-    const target = nodeIdAt(pointerOf(event), state.fromNode.id);
-    if (target) useDiagram.getState().connect(state.fromNode.id, target);
-  }, []);
+  // A dragged-out arrow is locked at both ends: to the dot it started from, and to the dot it was
+  // dropped on (the one the preview snapped to, or the one under the pointer). Dropped on a shape's
+  // body, it locks to the side facing the source.
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      if (!state.fromNode || !state.fromHandle?.id) return;
+      const from = state.fromNode.id;
+      const sourceSide = state.fromHandle.id.slice(2) as Side;
+      const pointer = pointerOf(event);
+      const { connect, nodes } = useDiagram.getState();
 
-  const onReconnect = useCallback(
-    (old: Edge, c: Connection) => useDiagram.getState().reconnect(old.id, c.source, c.target),
+      if (state.isValid && state.toHandle?.id && state.toHandle.nodeId !== from) {
+        return connect(from, state.toHandle.nodeId, { sourceSide, targetSide: state.toHandle.id.slice(2) as Side });
+      }
+      const dot = handleAt(pointer);
+      if (dot && dot.nodeId !== from) return connect(from, dot.nodeId, { sourceSide, targetSide: dot.side });
+
+      const target = nodes.find((n) => n.id === nodeIdAt(pointer, from));
+      const source = nodes.find((n) => n.id === from);
+      if (!target || !source) return;
+      connect(from, target.id, { sourceSide, targetSide: pickSides(nodeRect(source), nodeRect(target)).target });
+    },
     [],
   );
 
-  // `fixedEnd` is the end that stayed put; the other end was dragged.
+  // Re-routing an arrow end is handled entirely in onReconnectEnd, which knows exactly where it
+  // was dropped. (onReconnect must exist for React Flow to offer the end handles at all.)
+  const onReconnect = useCallback(() => {}, []);
+
+  // `fixedEnd` is the end that stayed put; the other end was dragged. Dropped on a connection
+  // dot: pin the end to that side. Dropped on a shape's body: make it automatic. Elsewhere: no change.
   const onReconnectEnd = useCallback(
-    (event: MouseEvent | TouchEvent, edge: Edge, fixedEnd: 'source' | 'target', state: FinalConnectionState) => {
-      if (state.isValid) return;
-      const dropped = nodeIdAt(pointerOf(event));
-      if (!dropped) return;
+    (event: MouseEvent | TouchEvent, edge: Edge, fixedEnd: 'source' | 'target') => {
+      const pointer = pointerOf(event);
+      const dragged = fixedEnd === 'source' ? 'target' : 'source';
       const { reconnect } = useDiagram.getState();
-      if (fixedEnd === 'source') reconnect(edge.id, edge.source, dropped);
-      else reconnect(edge.id, dropped, edge.target);
+      const dot = handleAt(pointer);
+      if (dot) return reconnect(edge.id, dragged, dot.nodeId, dot.side);
+      const node = nodeIdAt(pointer);
+      if (node) reconnect(edge.id, dragged, node, null);
     },
     [],
   );
@@ -188,8 +235,19 @@ export default function Canvas() {
       }
       case 'selection':
         return [{ kind: 'shapes', label: 'Change shape', onPick: s.setShape }, ...editItems];
-      case 'edge':
-        return [{ label: 'Delete arrow', shortcut: 'Del', danger: true, onSelect: s.deleteSelected }];
+      case 'edge': {
+        const edge = s.edges.find((e) => e.id === menu.id);
+        const pinned = !!(edge?.data?.sourceSide || edge?.data?.targetSide);
+        return [
+          { label: edge?.data?.label ? 'Edit label' : 'Add label', shortcut: 'Enter', onSelect: () => s.startEditingLabel(menu.id) },
+          {
+            label: edge?.data?.doubleHeaded ? 'Make single-headed' : 'Make double-headed',
+            onSelect: () => s.toggleDoubleHeaded(menu.id),
+          },
+          { label: 'Reset connection points', disabled: !pinned, onSelect: () => s.resetConnectionPoints(menu.id) },
+          { label: 'Delete arrow', shortcut: 'Del', danger: true, onSelect: s.deleteSelected },
+        ];
+      }
     }
   }, [menu, fitView]);
 
@@ -218,7 +276,7 @@ export default function Canvas() {
       <ArrowMarkers />
       <ReactFlow<BoxNodeType, FlowEdge>
         nodes={nodes}
-        edges={edges}
+        edges={displayEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
@@ -238,13 +296,17 @@ export default function Canvas() {
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
         onSelectionContextMenu={onSelectionContextMenu}
+        onEdgeDoubleClick={(e, edge) => {
+          e.stopPropagation();
+          useDiagram.getState().startEditingLabel(edge.id);
+        }}
         onNodeMouseEnter={(_, node) => quickAddHover.enter(node.id)}
         onNodeMouseLeave={quickAddHover.leave}
         onMove={(_, viewport) => useDiagram.getState().setZoom(viewport.zoom)}
         connectionMode={ConnectionMode.Loose}
         connectionLineType={ConnectionLineType.SmoothStep}
         connectionLineStyle={{ strokeWidth: 1.5, strokeDasharray: '5 4' }}
-        connectionRadius={24}
+        connectionRadius={12}
         edgesReconnectable
         reconnectRadius={14}
         panOnDrag={[1, 2]}

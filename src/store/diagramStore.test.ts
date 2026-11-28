@@ -140,3 +140,149 @@ describe('centring', () => {
     expect(s().nodes[0].position).toEqual(before);
   });
 });
+
+describe('pinned connection points', () => {
+  it('re-routing onto a connection point pins that end, and it stays put when shapes move', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    s().reconnect(edgeId, 'target', b, 'bottom');
+    expect(s().edges[0]).toMatchObject({ data: { targetSide: 'bottom' }, targetHandle: 't-bottom' });
+
+    // Move B far below A: an automatic end would switch to the top, but the pinned end stays.
+    s().onNodesChange([{ type: 'position', id: b, position: { x: 0, y: 400 }, dragging: false }]);
+    expect(s().edges[0].targetHandle).toBe('t-bottom');
+  });
+
+  it('an automatic end opposite a pinned end picks the cleanest side', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    // Pin the target to its top: the source should leave from a side that routes cleanly into it.
+    s().reconnect(s().edges[0].id, 'target', b, 'top');
+    expect(['s-right', 's-top']).toContain(s().edges[0].sourceHandle);
+  });
+
+  it('dropping on a shape body (no pin) makes the end automatic again', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    s().reconnect(edgeId, 'target', b, 'bottom');
+    s().reconnect(edgeId, 'target', b, null);
+    expect(s().edges[0].data).toBeUndefined();
+    expect(s().edges[0].targetHandle).toBe('t-left');
+  });
+
+  it('reset clears both pins in one undo step', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    s().reconnect(edgeId, 'source', a, 'top');
+    s().reconnect(edgeId, 'target', b, 'top');
+    s().resetConnectionPoints(edgeId);
+    expect(s().edges[0].data).toBeUndefined();
+    s().undo();
+    expect(s().edges[0].data).toEqual({ sourceSide: 'top', targetSide: 'top' });
+  });
+
+  it('can move an arrow end to a different shape', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    const c = addMeasuredBox(400, 300);
+    s().connect(a, b);
+    s().reconnect(s().edges[0].id, 'target', c, null);
+    expect(s().edges[0]).toMatchObject({ source: a, target: c });
+  });
+});
+
+describe('arrow labels', () => {
+  it('adds a label as one undo step, and removes it when emptied', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    const before = s().past.length;
+
+    s().startEditingLabel(edgeId);
+    s().setEdgeLabel(edgeId, 'Yes');
+    s().stopEditingLabel();
+    expect(s().edges[0].data?.label).toBe('Yes');
+    expect(s().past.length).toBe(before + 1);
+
+    s().setLabelOffset(edgeId, { x: 10, y: -20 });
+    s().startEditingLabel(edgeId);
+    s().setEdgeLabel(edgeId, '   ');
+    s().stopEditingLabel();
+    expect(s().edges[0].data).toBeUndefined();
+  });
+
+  it('copies labels and pins when pasting', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    s().setEdgeLabel(edgeId, 'Next');
+    s().reconnect(edgeId, 'target', b, 'top');
+    s().selectAll();
+    s().copySelected();
+    s().paste();
+    expect(s().edges[1].data).toEqual({ label: 'Next', targetSide: 'top' });
+  });
+});
+
+describe('quick-create shape choice', () => {
+  it('uses the chosen shape instead of the default rule', () => {
+    const a = addMeasuredBox(0, 0);
+    const id = s().quickCreate(a, 'right', 'database')!;
+    expect(s().nodes.find((n) => n.id === id)?.data.shape).toBe('database');
+  });
+});
+
+describe('growing with connected arrows', () => {
+  it('grows away from the side its arrows attach to, centred on the other axis', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = s().quickCreate(a, 'right')!;
+    useDiagram.setState({
+      nodes: s().nodes.map((n): BoxNode => (n.id === b ? { ...n, measured: { width: 120, height: 48 } } : n)),
+    });
+    const before = s().nodes.find((n) => n.id === b)!.position;
+    s().onNodesChange([{ type: 'dimensions', id: b, dimensions: { width: 280, height: 68 } }]);
+    const after = s().nodes.find((n) => n.id === b)!.position;
+    expect(after.x).toBe(before.x); // left edge (facing the source) stays put
+    expect(after.y).toBe(before.y - 10); // still centred vertically, so the arrow stays straight
+  });
+});
+
+describe('double-headed arrows', () => {
+  it('toggles on and off, one undo step each, and survives copy/paste', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    s().toggleDoubleHeaded(edgeId);
+    expect(s().edges[0].data).toEqual({ doubleHeaded: true });
+
+    s().selectAll();
+    s().copySelected();
+    s().paste();
+    expect(s().edges[1].data).toEqual({ doubleHeaded: true });
+    s().undo();
+
+    s().toggleDoubleHeaded(edgeId);
+    expect(s().edges[0].data).toBeUndefined();
+    s().undo();
+    expect(s().edges[0].data).toEqual({ doubleHeaded: true });
+  });
+});
+
+describe('creating locked arrows', () => {
+  it('connect can lock both ends', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b, { sourceSide: 'bottom', targetSide: 'top' });
+    expect(s().edges[0]).toMatchObject({ data: { sourceSide: 'bottom', targetSide: 'top' }, sourceHandle: 's-bottom', targetHandle: 't-top' });
+  });
+});

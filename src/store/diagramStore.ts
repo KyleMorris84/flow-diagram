@@ -11,10 +11,11 @@ import { create } from 'zustand';
 import { pickSides } from '../geometry/anchors';
 import type { GuideLine } from '../geometry/guides';
 import { quickCreatePosition } from '../geometry/placement';
+import { routeOrthogonal, sidePoint } from '../geometry/routing';
 import { quickCreateShape, SHAPES, type ShapeType } from '../geometry/shapes';
 import { snapRect } from '../geometry/snap';
 import type { SpacingMarker } from '../geometry/spacing';
-import { rectsOverlap, type Rect, type Side } from '../geometry/types';
+import { rectsOverlap, SIDES, type Point, type Rect, type Side } from '../geometry/types';
 import { loadDiagram } from './persistence';
 
 const SNAP_SCREEN_PX = 6;
@@ -31,7 +32,18 @@ export type BoxData = {
   minHeight?: number;
 };
 export type BoxNode = Node<BoxData, 'box'>;
-export type FlowEdge = Edge<Record<string, never>, 'orthogonal'>;
+export type EdgeData = {
+  /** Set when the user re-routed this end onto a specific side: it stays there. */
+  sourceSide?: Side;
+  targetSide?: Side;
+  label?: string;
+  /** How far the user dragged the label from its default spot. */
+  labelOffset?: Point;
+  /** Arrowheads at both ends. */
+  doubleHeaded?: boolean;
+};
+export type FlowEdge = Edge<EdgeData, 'orthogonal'>;
+export type EdgeEnd = 'source' | 'target';
 
 export interface Snapshot {
   nodes: BoxNode[];
@@ -40,6 +52,8 @@ export interface Snapshot {
 
 interface DiagramState extends Snapshot {
   editingId: string | null;
+  /** The arrow whose label is being edited. */
+  editingEdgeId: string | null;
   /** True when editing began by typing on a selected box (caret goes after the typed key). */
   caretAtEnd: boolean;
   guides: GuideLine[];
@@ -65,9 +79,24 @@ interface DiagramState extends Snapshot {
   clearGuides: () => void;
 
   addBox: (center: XYPosition, shape?: ShapeType) => string;
-  quickCreate: (sourceId: string, side: Side) => string | null;
-  connect: (source: string, target: string) => void;
-  reconnect: (edgeId: string, source: string, target: string) => void;
+  /** Adds a connected node next to `sourceId`. `shape` overrides the default rule. */
+  quickCreate: (sourceId: string, side: Side, shape?: ShapeType) => string | null;
+  /** Adds an arrow. Sides given in `pins` lock those ends; otherwise they're automatic. */
+  connect: (source: string, target: string, pins?: Pick<EdgeData, 'sourceSide' | 'targetSide'>) => void;
+  /**
+   * Moves one end of an arrow to `nodeId`. `pin` locks that end to a side;
+   * null makes it automatic again.
+   */
+  reconnect: (edgeId: string, end: EdgeEnd, nodeId: string, pin: Side | null) => void;
+  /** Makes both ends of an arrow automatic again. */
+  resetConnectionPoints: (edgeId: string) => void;
+  /** Switches an arrow between one arrowhead and two. */
+  toggleDoubleHeaded: (edgeId: string) => void;
+  startEditingLabel: (edgeId: string, replaceWith?: string) => void;
+  stopEditingLabel: () => void;
+  setEdgeLabel: (edgeId: string, text: string) => void;
+  setLabelOffset: (edgeId: string, offset: Point) => void;
+  selectEdgeOnly: (edgeId: string) => void;
   setText: (id: string, text: string) => void;
   /** Changes the shape of every selected node, keeping text, size and arrows. */
   setShape: (shape: ShapeType) => void;
@@ -106,7 +135,41 @@ export function nodeRect(node: BoxNode): Rect {
   };
 }
 
-/** Points every edge at the sides of its boxes that face each other. */
+/**
+ * Which side an automatic end should use when the other end is pinned: the one
+ * giving the cleanest route (shortest, fewest bends).
+ */
+function bestSideAgainst(free: Rect, pinned: Rect, pinnedSide: Side, freeIsSource: boolean, preferred: Side): Side {
+  let best = { side: preferred, cost: Infinity };
+  for (const side of [preferred, ...SIDES.filter((s) => s !== preferred)]) {
+    const freeEnd = { rect: free, side, point: sidePoint(free, side) };
+    const pinnedEnd = { rect: pinned, side: pinnedSide, point: sidePoint(pinned, pinnedSide) };
+    const { cost } = freeIsSource ? routeOrthogonal(freeEnd, pinnedEnd) : routeOrthogonal(pinnedEnd, freeEnd);
+    if (cost < best.cost - 0.5) best = { side, cost };
+  }
+  return best.side;
+}
+
+/**
+ * Decides which side of its shapes each arrow attaches to. Pinned ends stay
+ * where the user put them; automatic ends face the other shape (or, opposite a
+ * pinned end, take whichever side routes most cleanly).
+ */
+export function anchorSides(edge: FlowEdge, sourceRect: Rect, targetRect: Rect): { source: Side; target: Side } {
+  const facing = pickSides(sourceRect, targetRect);
+  const pinnedSource = edge.data?.sourceSide;
+  const pinnedTarget = edge.data?.targetSide;
+  if (pinnedSource && pinnedTarget) return { source: pinnedSource, target: pinnedTarget };
+  if (pinnedSource) {
+    return { source: pinnedSource, target: bestSideAgainst(targetRect, sourceRect, pinnedSource, false, facing.target) };
+  }
+  if (pinnedTarget) {
+    return { source: bestSideAgainst(sourceRect, targetRect, pinnedTarget, true, facing.source), target: pinnedTarget };
+  }
+  return facing;
+}
+
+/** Points every edge's handles at the sides chosen by anchorSides. */
 function withAnchors(edges: FlowEdge[], nodes: BoxNode[]): FlowEdge[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   let changed = false;
@@ -114,7 +177,7 @@ function withAnchors(edges: FlowEdge[], nodes: BoxNode[]): FlowEdge[] {
     const source = byId.get(edge.source);
     const target = byId.get(edge.target);
     if (!source || !target) return edge;
-    const sides = pickSides(nodeRect(source), nodeRect(target));
+    const sides = anchorSides(edge, nodeRect(source), nodeRect(target));
     const sourceHandle = `s-${sides.source}`;
     const targetHandle = `t-${sides.target}`;
     if (edge.sourceHandle === sourceHandle && edge.targetHandle === targetHandle) return edge;
@@ -124,8 +187,21 @@ function withAnchors(edges: FlowEdge[], nodes: BoxNode[]): FlowEdge[] {
   return changed ? next : edges;
 }
 
-function makeEdge(source: string, target: string): FlowEdge {
-  return { id: `e-${newId()}`, type: 'orthogonal', source, target };
+function makeEdge(source: string, target: string, data?: EdgeData): FlowEdge {
+  return { id: `e-${newId()}`, type: 'orthogonal', source, target, ...(data ? { data: { ...data } } : {}) };
+}
+
+/** Drops empty fields so stored edges stay tidy; undefined if nothing is left. */
+function cleanEdgeData(data: EdgeData | undefined): EdgeData | undefined {
+  const out = Object.fromEntries(Object.entries(data ?? {}).filter(([, v]) => v !== undefined && v !== '')) as EdgeData;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Returns the edge with `data` replaced (or removed when empty). */
+function withEdgeData(edge: FlowEdge, data: EdgeData | undefined): FlowEdge {
+  const { data: _old, ...rest } = edge;
+  const cleaned = cleanEdgeData(data);
+  return cleaned ? { ...rest, data: cleaned } : rest;
 }
 
 /** Strips transient UI flags so snapshots only hold document content. */
@@ -143,6 +219,40 @@ function sameContent(a: Snapshot, b: Snapshot): boolean {
       edges: s.edges,
     });
   return strip(cleanSnapshot(a)) === strip(cleanSnapshot(b));
+}
+
+/** Sides of a node that arrows currently attach to. */
+function attachedSides(id: string, edges: FlowEdge[]): Set<Side> {
+  const sides = new Set<Side>();
+  for (const e of edges) {
+    if (e.source === id && e.sourceHandle) sides.add(e.sourceHandle.slice(2) as Side);
+    if (e.target === id && e.targetHandle) sides.add(e.targetHandle.slice(2) as Side);
+  }
+  return sides;
+}
+
+/**
+ * How far to move a node whose content changed its size. On each axis it grows
+ * away from the side its arrows attach to (so a box added to the right of
+ * another grows rightwards, keeping the gap), or around its centre if arrows
+ * attach on both or neither side, keeping it lined up with its neighbours.
+ */
+export function growthShift(
+  id: string,
+  edges: FlowEdge[],
+  prev: { width: number; height: number },
+  next: { width: number; height: number },
+): Point {
+  const sides = attachedSides(id, edges);
+  const axis = (delta: number, start: Side, end: Side) => {
+    if (sides.has(start) && !sides.has(end)) return 0; // keep the start edge put
+    if (sides.has(end) && !sides.has(start)) return delta; // keep the end edge put
+    return delta / 2; // centre
+  };
+  return {
+    x: axis(next.width - prev.width, 'left', 'right'),
+    y: axis(next.height - prev.height, 'top', 'bottom'),
+  };
 }
 
 const initial = loadDiagram();
@@ -166,6 +276,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     nodes: initial.nodes,
     edges: initial.edges,
     editingId: null,
+    editingEdgeId: null,
     caretAtEnd: false,
     guides: [],
     spacings: [],
@@ -191,15 +302,13 @@ export const useDiagram = create<DiagramState>()((set, get) => {
           dataUpdates.set(change.id, { fixedWidth: Math.round(width), minHeight: Math.round(height) });
           return { ...change, setAttributes: undefined };
         }
-        // Size changed by its content (typing, changing shape): grow/shrink around the
-        // centre so the node stays lined up with its neighbours and arrows stay straight.
+        // Size changed by its content (typing, changing shape): see growthShift.
         // Manual resizes (resizing: true) are anchored by the handle instead.
         if (change.type === 'dimensions' && !change.resizing && change.dimensions) {
           const prev = nodes.find((n) => n.id === change.id)?.measured;
           if (prev?.width && prev?.height) {
-            const dx = (change.dimensions.width - prev.width) / 2;
-            const dy = (change.dimensions.height - prev.height) / 2;
-            if (dx || dy) positionShifts.set(change.id, { x: dx, y: dy });
+            const shift = growthShift(change.id, edges, { width: prev.width, height: prev.height }, change.dimensions);
+            if (shift.x || shift.y) positionShifts.set(change.id, shift);
           }
         }
         return change;
@@ -305,13 +414,13 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       return id;
     },
 
-    quickCreate: (sourceId, side) => {
+    quickCreate: (sourceId, side, chosenShape) => {
       const { nodes, edges } = get();
       const source = nodes.find((n) => n.id === sourceId);
       if (!source) return null;
       get().beginAction();
       const sourceRect = nodeRect(source);
-      const shape = quickCreateShape(shapeOf(source));
+      const shape = chosenShape ?? quickCreateShape(shapeOf(source));
       const spec = SHAPES[shape];
       // Same shape: copy the source's size if the user has set one. Otherwise use the default size.
       const fixedWidth = shape === shapeOf(source) ? source.data.fixedWidth : undefined;
@@ -340,24 +449,85 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       return id;
     },
 
-    connect: (source, target) => {
+    connect: (source, target, pins) => {
       const { edges, nodes } = get();
       if (source === target) return;
       if (edges.some((e) => e.source === source && e.target === target)) return;
       get().checkpoint();
-      setDocument(nodes, [...edges, makeEdge(source, target)]);
+      setDocument(nodes, [...edges, makeEdge(source, target, cleanEdgeData(pins))]);
     },
 
-    reconnect: (edgeId, source, target) => {
+    reconnect: (edgeId, end, nodeId, pin) => {
       const { edges, nodes } = get();
+      const edge = edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const source = end === 'source' ? nodeId : edge.source;
+      const target = end === 'target' ? nodeId : edge.target;
       if (source === target) return;
       if (edges.some((e) => e.id !== edgeId && e.source === source && e.target === target)) return;
+      const sideKey = end === 'source' ? 'sourceSide' : 'targetSide';
+      const next = withEdgeData({ ...edge, source, target }, { ...edge.data, [sideKey]: pin ?? undefined });
+      if (JSON.stringify(next) === JSON.stringify(edge)) return;
+      get().checkpoint();
+      setDocument(nodes, edges.map((e) => (e.id === edgeId ? next : e)));
+    },
+
+    toggleDoubleHeaded: (edgeId) => {
+      const { edges } = get();
+      if (!edges.some((e) => e.id === edgeId)) return;
+      get().checkpoint();
+      set({
+        edges: edges.map((e) =>
+          e.id === edgeId ? withEdgeData(e, { ...e.data, doubleHeaded: e.data?.doubleHeaded ? undefined : true }) : e,
+        ),
+      });
+    },
+
+    resetConnectionPoints: (edgeId) => {
+      const { edges, nodes } = get();
+      const edge = edges.find((e) => e.id === edgeId);
+      if (!edge?.data?.sourceSide && !edge?.data?.targetSide) return;
       get().checkpoint();
       setDocument(
         nodes,
-        edges.map((e) => (e.id === edgeId ? { ...e, source, target } : e)),
+        edges.map((e) => (e.id === edgeId ? withEdgeData(e, { ...e.data, sourceSide: undefined, targetSide: undefined }) : e)),
       );
     },
+
+    startEditingLabel: (edgeId, replaceWith) => {
+      get().beginAction();
+      if (replaceWith !== undefined) get().setEdgeLabel(edgeId, replaceWith);
+      get().selectEdgeOnly(edgeId);
+      set({ editingEdgeId: edgeId, caretAtEnd: replaceWith !== undefined });
+    },
+
+    stopEditingLabel: () => {
+      const { editingEdgeId } = get();
+      if (editingEdgeId === null) return;
+      // An emptied label is removed, along with any position it had been dragged to.
+      const edge = get().edges.find((e) => e.id === editingEdgeId);
+      if (edge && !edge.data?.label?.trim()) {
+        set({
+          edges: get().edges.map((e) =>
+            e.id === editingEdgeId ? withEdgeData(e, { ...e.data, label: undefined, labelOffset: undefined }) : e,
+          ),
+        });
+      }
+      set({ editingEdgeId: null });
+      get().endAction();
+    },
+
+    setEdgeLabel: (edgeId, label) =>
+      set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, label } } : e)) }),
+
+    setLabelOffset: (edgeId, labelOffset) =>
+      set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, labelOffset } } : e)) }),
+
+    selectEdgeOnly: (edgeId) =>
+      set({
+        nodes: get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+        edges: get().edges.map((e) => (e.selected === (e.id === edgeId) ? e : { ...e, selected: e.id === edgeId })),
+      }),
 
     setText: (id, text) =>
       set({ nodes: get().nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, text } } : n)) }),
@@ -440,7 +610,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
         selected: true,
       }));
       const pastedEdges: FlowEdge[] = clipboard.edges.map((e) => ({
-        ...makeEdge(idMap.get(e.source)!, idMap.get(e.target)!),
+        ...makeEdge(idMap.get(e.source)!, idMap.get(e.target)!, e.data),
         selected: true,
       }));
       setDocument(
@@ -473,7 +643,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       const { past, future } = get();
       const previous = past[past.length - 1];
       if (!previous) return;
-      set({ past: past.slice(0, -1), future: [snapshot(), ...future], editingId: null, pending: null });
+      set({ past: past.slice(0, -1), future: [snapshot(), ...future], editingId: null, editingEdgeId: null, pending: null });
       setDocument(previous.nodes, previous.edges);
     },
 
@@ -481,7 +651,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       const { past, future } = get();
       const next = future[0];
       if (!next) return;
-      set({ past: [...past, snapshot()], future: future.slice(1), editingId: null, pending: null });
+      set({ past: [...past, snapshot()], future: future.slice(1), editingId: null, editingEdgeId: null, pending: null });
       setDocument(next.nodes, next.edges);
     },
   };

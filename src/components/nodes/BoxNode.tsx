@@ -1,8 +1,9 @@
 import { Handle, NodeResizer, Position, useConnection, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { handleInsets, SHAPES, shapeLayout, shapeOutline, type ShapeType } from '../../geometry/shapes';
 import { SIDES, type Side } from '../../geometry/types';
 import { useDiagram, type BoxNode as BoxNodeType } from '../../store/diagramStore';
+import InlineEditor from '../InlineEditor';
 
 const POSITION: Record<Side, Position> = {
   top: Position.Top,
@@ -43,6 +44,8 @@ export function ShapeOutline({ shape, width, height }: { shape: ShapeType; width
 function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   const editing = useDiagram((s) => s.editingId === id);
   const startEditing = useDiagram((s) => s.startEditing);
+  const setText = useDiagram((s) => s.setText);
+  const stopEditing = useDiagram((s) => s.stopEditing);
   const beginAction = useDiagram((s) => s.beginAction);
   const endAction = useDiagram((s) => s.endAction);
   const isDropTarget = useConnection((c) => c.inProgress && c.fromNode.id !== id);
@@ -125,7 +128,15 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
       ))}
 
       {editing ? (
-        <TextEditor id={id} measureRef={setTextEl} maxWidth={layout.textMaxWidth} />
+        <InlineEditor
+          className="box-text box-editor"
+          style={{ maxWidth: layout.textMaxWidth }}
+          ariaLabel="Box text"
+          measureRef={setTextEl}
+          initialText={() => useDiagram.getState().nodes.find((n) => n.id === id)?.data.text ?? ''}
+          onInput={(text) => setText(id, text)}
+          onDone={stopEditing}
+        />
       ) : (
         <div ref={setTextEl} className="box-text" style={{ maxWidth: layout.textMaxWidth }}>
           {data.text}
@@ -133,83 +144,6 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
       )}
 
     </div>
-  );
-}
-
-interface TextEditorProps {
-  id: string;
-  measureRef: (el: HTMLElement | null) => void;
-  maxWidth: number;
-}
-
-function TextEditor({ id, measureRef, maxWidth }: TextEditorProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const setText = useDiagram((s) => s.setText);
-  const stopEditing = useDiagram((s) => s.stopEditing);
-  const caretAtEnd = useDiagram((s) => s.caretAtEnd);
-  const setRefs = useCallback(
-    (el: HTMLDivElement | null) => {
-      ref.current = el;
-      measureRef(el);
-    },
-    [measureRef],
-  );
-
-  // Uncontrolled after mount so React never moves the caret while typing.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    // Read from the store, not props: React Flow hands nodes their data a render late,
-    // which would miss a key typed to start editing.
-    el.innerText = useDiagram.getState().nodes.find((n) => n.id === id)?.data.text ?? '';
-
-    const focus = () => {
-      el.focus();
-      if (document.activeElement !== el) return false;
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      // Typing on a selected box puts the caret after the typed key; otherwise
-      // select everything so typing replaces the text.
-      if (caretAtEnd) range.collapse(false);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      return true;
-    };
-
-    // React Flow keeps brand-new nodes hidden until it has measured them, and
-    // hidden elements can't take focus, so retry for a few frames.
-    let frame = 0;
-    let attempts = 0;
-    const retry = () => {
-      if (focus() || ++attempts > 10) return;
-      frame = requestAnimationFrame(retry);
-    };
-    retry();
-    return () => cancelAnimationFrame(frame);
-    // Runs once per edit session: `caretAtEnd` is only needed at the start.
-  }, []);
-
-  return (
-    <div
-      ref={setRefs}
-      className="box-text box-editor nodrag nopan nowheel"
-      style={{ maxWidth }}
-      contentEditable="plaintext-only"
-      suppressContentEditableWarning
-      role="textbox"
-      aria-multiline="true"
-      aria-label="Box text"
-      onInput={(e) => setText(id, e.currentTarget.innerText.replace(/\n$/, ''))}
-      onBlur={stopEditing}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
-      }}
-    />
   );
 }
 

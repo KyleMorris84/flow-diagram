@@ -341,9 +341,13 @@ body {
   }
 }
 
+.quick-add-wrap {
+  position: relative;
+  display: block;
+}
+
 .quick-add {
-  display: grid;
-  place-items: center;
+  display: block;
   width: calc(24px * var(--ui-scale));
   height: calc(24px * var(--ui-scale));
   padding: 0;
@@ -359,13 +363,58 @@ body {
     border-color 0.12s ease;
 }
 
+/* The icon fills the button (its own viewBox centres the +), so no rounding can push it off-centre. */
 .quick-add svg {
-  width: calc(13px * var(--ui-scale));
-  height: calc(13px * var(--ui-scale));
+  display: block;
+  width: 100%;
+  height: 100%;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
+}
+
+/* Shape menu that slides out from a "+" when you rest on it. */
+.quick-add-menu {
+  position: absolute;
+  display: grid;
+  grid-template-columns: repeat(5, 36px);
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-panel);
+  animation: menu-in 0.1s ease-out;
+}
+
+/* Invisible bridge over the gap so moving from the + to the menu doesn't close it. */
+.quick-add-menu::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  z-index: -1;
+}
+
+.quick-add-menu-right {
+  left: calc(100% + 8px);
+  top: 50%;
+  translate: 0 -50%;
+}
+.quick-add-menu-left {
+  right: calc(100% + 8px);
+  top: 50%;
+  translate: 0 -50%;
+}
+.quick-add-menu-top {
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+}
+.quick-add-menu-bottom {
+  top: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
 }
 
 .quick-add:hover {
@@ -434,12 +483,64 @@ body {
   fill: var(--accent);
 }
 
+/* Arrow labels --------------------------------------------------------------- */
+.edge-label {
+  position: absolute;
+  max-width: 220px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  /* Matches the canvas so grid dots don't show through the text. */
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  color: var(--text);
+  font: 400 12.5px/1.4 var(--font);
+  text-align: center;
+  white-space: pre-wrap;
+  user-select: none;
+  pointer-events: all;
+  cursor: grab;
+}
+
+.edge-label:active {
+  cursor: grabbing;
+}
+
+.edge-label.is-selected {
+  color: var(--accent);
+}
+
+/* Shows you're typing here: a solid 1.25px ring on screen at any zoom, a touch lighter than a selection. */
+.edge-label.is-editing {
+  cursor: text;
+  box-shadow: 0 0 0 calc(1.25px * var(--ctrl-scale)) var(--accent);
+}
+
+.edge-label-text {
+  min-width: 1ch;
+  overflow-wrap: anywhere;
+}
+
+.edge-label-text.inline-editor {
+  outline: none;
+  user-select: text;
+}
+
+.edge-label-text.inline-editor:empty::before {
+  content: 'Label';
+  color: var(--text-muted);
+}
+
 /* Arrow end handles for re-routing: only when one arrow is selected on its own. */
 .single-edge-selected .react-flow__edge.selected .react-flow__edgeupdater {
   fill: var(--surface);
   stroke: var(--accent);
   stroke-width: calc(var(--selection-stroke) * var(--ctrl-scale));
   r: calc(5px * var(--ctrl-scale));
+}
+
+/* A filled end handle means that end is pinned to its connection point. */
+.single-edge-selected .react-flow__edge.selected.pinned-source .react-flow__edgeupdater-source,
+.single-edge-selected .react-flow__edge.selected.pinned-target .react-flow__edgeupdater-target {
+  fill: var(--accent);
 }
 
 /* Alignment + spacing guides ---------------------------------------------- */
@@ -616,10 +717,14 @@ body {
   border-bottom: none;
 }
 
+/* "Change shape" / "Add shape here" are actions too, so they look like menu items. */
 .menu-caption {
-  padding: 6px 8px 6px;
-  color: var(--text-muted);
-  font: 500 11px/1 var(--font);
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px; /* + the group's 2px = the 10px items use, so text lines up */
+  color: var(--text);
+  font: 400 13px/1 var(--font);
 }
 
 .menu-shape-grid {
