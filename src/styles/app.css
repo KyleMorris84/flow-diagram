@@ -1,0 +1,537 @@
+/* ---------------------------------------------------------------------------
+ * Design tokens. Every colour in the app comes from here; dark mode just
+ * redefines them.
+ * ------------------------------------------------------------------------- */
+:root {
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --bg: #f6f6f4;
+  --dot: #d2d2cc;
+  --surface: #ffffff;
+  --surface-hover: #f3f3f1;
+  --border: #e2e2dd;
+  --border-strong: #cfcfc8;
+  --text: #1d1d1f;
+  --text-muted: #6e6e73;
+  --accent: #5b5bd6;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(91, 91, 214, 0.12);
+  --edge: #74747c;
+  --guide: #f0447f;
+  --danger: #d93f3f;
+
+  --radius-box: 10px;
+  --radius-panel: 12px;
+  --shadow-box: 0 1px 2px rgba(20, 20, 30, 0.06), 0 2px 6px rgba(20, 20, 30, 0.05);
+  --shadow-box-hover: 0 2px 4px rgba(20, 20, 30, 0.07), 0 6px 16px rgba(20, 20, 30, 0.08);
+  --shadow-panel: 0 1px 2px rgba(20, 20, 30, 0.06), 0 8px 24px rgba(20, 20, 30, 0.1);
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131315;
+    --dot: #2e2e33;
+    --surface: #1e1e22;
+    --surface-hover: #28282d;
+    --border: #313137;
+    --border-strong: #42424a;
+    --text: #ececf0;
+    --text-muted: #9b9ba4;
+    --accent: #8d8df7;
+    --accent-contrast: #121214;
+    --accent-soft: rgba(141, 141, 247, 0.16);
+    --edge: #8f8f99;
+    --guide: #ff5c93;
+    --danger: #ff6b6b;
+
+    --shadow-box: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3);
+    --shadow-box-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 8px 20px rgba(0, 0, 0, 0.4);
+    --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+}
+
+/* --------------------------------------------------------------------------- */
+
+html,
+body,
+#root,
+.app,
+.canvas {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.canvas {
+  position: relative;
+}
+
+/* React Flow theming ------------------------------------------------------- */
+.app .react-flow {
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-color: var(--dot);
+  --xy-selection-background-color: var(--accent-soft);
+  --xy-selection-border: 1px solid var(--accent);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border-strong);
+  --xy-minimap-node-background-color: var(--border-strong);
+  --xy-minimap-node-stroke-color: transparent;
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-hover);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: var(--shadow-panel);
+  --xy-attribution-background-color: transparent;
+  --xy-connectionline-stroke-default: var(--accent);
+  --xy-edge-stroke-default: var(--edge);
+  --xy-edge-stroke-selected-default: var(--accent);
+  font-family: var(--font);
+}
+
+.react-flow__controls,
+.react-flow__minimap {
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.react-flow__minimap {
+  box-shadow: var(--shadow-panel);
+}
+
+.react-flow__controls-button {
+  width: 32px;
+  height: 32px;
+}
+
+.react-flow__attribution {
+  opacity: 0.5;
+}
+
+.react-flow__nodesselection-rect {
+  border-radius: 6px;
+}
+
+/* Boxes --------------------------------------------------------------------- */
+.box {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 120px;
+  min-height: 48px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-box);
+  box-shadow: var(--shadow-box);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+  transition:
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
+}
+
+/* Auto-sized boxes hug their text, up to a max width, then wrap. */
+.box.is-auto {
+  width: max-content;
+  max-width: 280px;
+}
+
+.box:hover {
+  box-shadow: var(--shadow-box-hover);
+}
+
+.box.is-selected {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    var(--shadow-box-hover);
+}
+
+.is-connecting .box.is-drop-target:hover {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 0 0 1px var(--accent);
+}
+
+.box-text {
+  min-width: 1ch;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: none;
+  cursor: default;
+}
+
+.box-editor {
+  outline: none;
+  user-select: text;
+  cursor: text;
+}
+
+/* Placeholder is positioned out of flow so it doesn't widen the box. */
+.box-editor:empty::before {
+  content: 'Type…';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* Connection points --------------------------------------------------------- */
+.react-flow__handle.handle {
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    background 0.12s ease;
+  cursor: crosshair;
+  z-index: 2;
+}
+
+.box:hover .react-flow__handle.handle,
+.is-connecting .react-flow__handle.handle {
+  opacity: 1;
+}
+
+.react-flow__handle.handle:hover {
+  background: var(--accent);
+  scale: 1.35;
+}
+
+/* Edges end on these; they're never interacted with directly. */
+.react-flow__handle.handle-target {
+  width: 4px;
+  height: 4px;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0;
+  border: none;
+  pointer-events: none;
+}
+
+/* Quick-add buttons ------------------------------------------------------- */
+.quick-add {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-box);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  /* Linger briefly after the pointer leaves so it can travel from box to button. */
+  transition:
+    opacity 0.15s ease 0.3s,
+    visibility 0s linear 0.45s,
+    background 0.12s ease,
+    color 0.12s ease,
+    scale 0.12s ease;
+}
+
+.quick-add svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.box:hover .quick-add {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.quick-add:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+  scale: 1.12;
+}
+
+.quick-add-top {
+  top: -38px;
+  left: calc(50% - 11px);
+}
+.quick-add-bottom {
+  bottom: -38px;
+  left: calc(50% - 11px);
+}
+.quick-add-left {
+  left: -38px;
+  top: calc(50% - 11px);
+}
+.quick-add-right {
+  right: -38px;
+  top: calc(50% - 11px);
+}
+
+/* Resize controls ------------------------------------------------------- */
+.react-flow__resize-control.resize-handle {
+  width: 8px;
+  height: 8px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+}
+
+.react-flow__resize-control.resize-line {
+  border-color: transparent;
+}
+
+/* Arrows ------------------------------------------------------------------- */
+.react-flow__edge-path.flow-edge {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+
+.react-flow__edge-path.flow-edge.is-selected {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.react-flow__edge:hover .react-flow__edge-path.flow-edge:not(.is-selected) {
+  stroke: var(--text-muted);
+}
+
+.react-flow__connection-path {
+  stroke: var(--accent);
+}
+
+.arrow-markers {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.flow-arrow {
+  fill: var(--edge);
+}
+.flow-arrow-selected {
+  fill: var(--accent);
+}
+
+.react-flow__edge.selected .react-flow__edgeupdater {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  r: 5px;
+}
+
+/* Alignment + spacing guides ---------------------------------------------- */
+/* Drawn beneath the boxes so guides show in the gaps without crossing labels. */
+.guides {
+  z-index: -1;
+  pointer-events: none;
+}
+
+.guide-line {
+  stroke: var(--guide);
+}
+
+.spacing-marker line {
+  stroke: var(--guide);
+}
+
+.spacing-label-bg {
+  fill: var(--guide);
+}
+
+.spacing-label {
+  fill: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font);
+}
+
+/* Toolbar ----------------------------------------------------------------- */
+.toolbar {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 8px;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px/1 var(--font);
+  cursor: pointer;
+}
+
+.tool:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.tool:disabled {
+  color: var(--text-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tool:focus-visible,
+.menu-item:focus-visible,
+.quick-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tool svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tool-primary {
+  padding: 0 12px 0 10px;
+  cursor: grab;
+}
+
+.tool-primary svg rect {
+  stroke: var(--accent);
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+/* Context menu ------------------------------------------------------------ */
+.context-menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-panel);
+  animation: menu-in 0.08s ease-out;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 400 13px/1 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--accent-soft);
+}
+
+.menu-item.is-danger {
+  color: var(--danger);
+}
+
+.menu-item:disabled {
+  color: var(--text-muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.menu-item kbd {
+  font: 400 11px/1 var(--font);
+  color: var(--text-muted);
+}
+
+/* Empty state ------------------------------------------------------------- */
+.empty-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.6;
+  pointer-events: none;
+}
+
+.empty-hint p {
+  margin: 0;
+}
+
+.empty-hint-title {
+  margin-bottom: 4px !important;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
