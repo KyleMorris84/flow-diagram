@@ -155,7 +155,5 @@ export function handleInsets(shape: ShapeType, w: number, h: number): Partial<Re
   }
 }
 
-/** The shape a "+" button creates: the same as its source, except decisions lead to a process. */
-export function quickCreateShape(source: ShapeType): ShapeType {
-  return source === 'decision' ? 'process' : source;
-}
+/** The shape a "+" button creates by default, whatever it's next to (its menu offers the others). */
+export const QUICK_CREATE_SHAPE: ShapeType = 'process';

@@ -1,8 +1,8 @@
 import { NodeToolbar, Position, useConnection, useStore } from '@xyflow/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { quickCreateShape, SHAPE_ORDER, SHAPES, type ShapeType } from '../geometry/shapes';
+import { QUICK_CREATE_SHAPE, SHAPE_ORDER, SHAPES, type ShapeType } from '../geometry/shapes';
 import { SIDES, type Side } from '../geometry/types';
-import { shapeOf, useDiagram } from '../store/diagramStore';
+import { useDiagram } from '../store/diagramStore';
 import ShapeIcon from './ShapeIcon';
 
 const POSITION: Record<Side, Position> = {
@@ -58,15 +58,12 @@ export default function QuickAddOverlay() {
   const hoveredId = useDiagram((s) => s.hoveredId);
   const editing = useDiagram((s) => s.editingId !== null && s.editingId === s.hoveredId);
   const dragging = useDiagram((s) => s.isDragging);
-  const sourceShape = useDiagram((s) => {
-    const node = s.nodes.find((n) => n.id === s.hoveredId);
-    return node ? shapeOf(node) : null;
-  });
+  const hoveredExists = useDiagram((s) => s.nodes.some((n) => n.id === s.hoveredId));
   const connecting = useConnection((c) => c.inProgress);
   const scale = useStore((s) => controlScale(s.transform[2]));
 
-  if (!hoveredId || !sourceShape || editing || dragging || connecting) return null;
-  const defaultShape = quickCreateShape(sourceShape);
+  if (!hoveredId || !hoveredExists || editing || dragging || connecting) return null;
+  const defaultShape = QUICK_CREATE_SHAPE;
 
   return (
     <>

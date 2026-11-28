@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quickCreateShape, SHAPE_ORDER, SHAPES, shapeLayout, shapeOutline, textMaxWidth } from './shapes';
+import { QUICK_CREATE_SHAPE, SHAPE_ORDER, SHAPES, shapeLayout, shapeOutline, textMaxWidth } from './shapes';
 
 describe('shapeLayout', () => {
   it('never goes below the minimum size', () => {
@@ -57,10 +57,8 @@ describe('shapeOutline', () => {
   });
 });
 
-describe('quickCreateShape', () => {
-  it('copies the source shape, except decisions lead to a process box', () => {
-    expect(quickCreateShape('terminator')).toBe('terminator');
-    expect(quickCreateShape('database')).toBe('database');
-    expect(quickCreateShape('decision')).toBe('process');
+describe('QUICK_CREATE_SHAPE', () => {
+  it('is a plain rectangle', () => {
+    expect(QUICK_CREATE_SHAPE).toBe('process');
   });
 });

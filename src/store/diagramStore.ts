@@ -12,7 +12,7 @@ import { pickSides } from '../geometry/anchors';
 import type { GuideLine } from '../geometry/guides';
 import { quickCreatePosition } from '../geometry/placement';
 import { routeOrthogonal, sidePoint } from '../geometry/routing';
-import { quickCreateShape, SHAPES, type ShapeType } from '../geometry/shapes';
+import { QUICK_CREATE_SHAPE, SHAPES, type ShapeType } from '../geometry/shapes';
 import { snapRect } from '../geometry/snap';
 import type { SpacingMarker } from '../geometry/spacing';
 import { rectsOverlap, SIDES, type Point, type Rect, type Side } from '../geometry/types';
@@ -425,7 +425,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (!source) return null;
       get().beginAction();
       const sourceRect = nodeRect(source);
-      const shape = chosenShape ?? quickCreateShape(shapeOf(source));
+      const shape = chosenShape ?? QUICK_CREATE_SHAPE;
       const spec = SHAPES[shape];
       // Same shape: copy the source's size if the user has set one. Otherwise use the default size.
       const fixedWidth = shape === shapeOf(source) ? source.data.fixedWidth : undefined;

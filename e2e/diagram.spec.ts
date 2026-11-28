@@ -339,7 +339,7 @@ test.describe('shapes', () => {
     await expect(nodeLocator(page, n.id).locator('.shape-outline .shape-detail')).toHaveCount(1);
   });
 
-  test('quick-add copies the source shape, but a decision leads to a process box', async ({ page }) => {
+  test('quick-add always adds a rectangle, whatever the source shape', async ({ page }) => {
     await addBoxAt(page, 300, 300, 'Start', 'Start / End');
     const [start] = (await diagram(page)).nodes;
     await page.mouse.move(...(Object.values(await centerOf(page, start.id)).slice(0, 2) as [number, number]));
@@ -354,7 +354,7 @@ test.describe('shapes', () => {
     await page.keyboard.press('Escape');
 
     const shapes = (await diagram(page)).nodes.map((n) => n.shape);
-    expect(shapes).toEqual(['terminator', 'terminator', 'decision', 'process']);
+    expect(shapes).toEqual(['terminator', 'process', 'decision', 'process']);
   });
 
   test('change shape from the context menu keeps text and arrows', async ({ page }) => {
@@ -606,7 +606,7 @@ test.describe('quick-add shape menu', () => {
     await plus.hover();
     const menu = page.getByRole('group', { name: 'Add shape right' });
     await expect(menu).toBeVisible();
-    // Decisions lead to a Process box by default.
+    // A Process box is the default, whatever the source shape.
     await expect(menu.locator('.is-current')).toHaveAttribute('aria-label', 'Process');
     await menu.getByRole('button', { name: 'Database' }).click();
     await page.keyboard.press('Escape');
@@ -621,7 +621,7 @@ test.describe('quick-add shape menu', () => {
     await page.mouse.move(c.x, c.y);
     await page.getByRole('button', { name: 'Add connected box bottom' }).click();
     await page.keyboard.press('Escape');
-    expect((await diagram(page)).nodes.map((x) => x.shape)).toEqual(['terminator', 'terminator']);
+    expect((await diagram(page)).nodes.map((x) => x.shape)).toEqual(['terminator', 'process']);
   });
 });
 
