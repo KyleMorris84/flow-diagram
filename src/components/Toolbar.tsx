@@ -1,7 +1,12 @@
 import { useReactFlow } from '@xyflow/react';
+import { SHAPE_ORDER, SHAPES, type ShapeType } from '../geometry/shapes';
 import { useDiagram } from '../store/diagramStore';
+import ShapeIcon from './ShapeIcon';
 
-export const BOX_DRAG_TYPE = 'application/x-flow-box';
+export const SHAPE_DRAG_TYPE = 'application/x-flow-shape';
+
+/** Where the palette puts dividers: flowchart · general · notes. */
+const GROUP_ENDS = new Set<ShapeType>(['io', 'document']);
 
 export default function Toolbar() {
   const { screenToFlowPosition } = useReactFlow();
@@ -11,29 +16,32 @@ export default function Toolbar() {
   const canUndo = useDiagram((s) => s.past.length > 0);
   const canRedo = useDiagram((s) => s.future.length > 0);
 
-  const addAtCentre = () => {
-    addBox(screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }));
+  const addAtCentre = (shape: ShapeType) => {
+    addBox(screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }), shape);
   };
 
   return (
     <div className="toolbar" role="toolbar" aria-label="Diagram tools">
-      <button
-        type="button"
-        className="tool tool-primary"
-        draggable
-        onDragStart={(e) => {
-          e.dataTransfer.setData(BOX_DRAG_TYPE, 'box');
-          e.dataTransfer.effectAllowed = 'copy';
-        }}
-        onClick={addAtCentre}
-        title="Add box (click, or drag onto the canvas)"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="3" y="5" width="14" height="10" rx="2.5" />
-        </svg>
-        <span>Box</span>
-      </button>
-      <div className="toolbar-divider" />
+      {SHAPE_ORDER.map((shape) => (
+        <span key={shape} className="toolbar-group-item">
+          <button
+            type="button"
+            className="tool tool-shape"
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData(SHAPE_DRAG_TYPE, shape);
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
+            onClick={() => addAtCentre(shape)}
+            title={`${SHAPES[shape].label} (click, or drag onto the canvas)`}
+            aria-label={`Add ${SHAPES[shape].label}`}
+          >
+            <ShapeIcon shape={shape} />
+          </button>
+          {GROUP_ENDS.has(shape) && <span className="toolbar-divider" />}
+        </span>
+      ))}
+      <span className="toolbar-divider" />
       <button type="button" className="tool" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path d="M7.5 5 3.5 9l4 4" />

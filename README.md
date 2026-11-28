@@ -20,10 +20,11 @@ npm run dev        # http://localhost:5173
 
 | Action | How |
 |---|---|
-| Add a box | **Box** button (click, or drag onto the canvas), or right-click → *Add box here* |
+| Add a shape | Pick from the toolbar (click, or drag onto the canvas), or right-click → *Add shape here* |
+| Change shape | Right-click a shape (or a selection) → *Change shape*. Text, size and arrows are kept |
 | Edit text | Double-click a box, press Enter, or just start typing with it selected. Esc / Ctrl+Enter / click away to finish |
 | Connect boxes | Hover a box, drag from a connection point and drop anywhere on another box |
-| Add a connected box | Hover a box and click one of the **+** buttons |
+| Add a connected box | Hover a shape and click one of the **+** buttons (same shape as the source; a Decision leads to a Process box) |
 | Select | Click, Shift/Ctrl+click to add, or drag a box on empty canvas |
 | Move / resize | Drag boxes; drag the corner handles of a selected box |
 | Pan / zoom | Right-drag (or middle-drag) to pan; scroll wheel or pinch to zoom |
@@ -38,6 +39,6 @@ Diagrams auto-save to this browser's local storage.
 React + TypeScript + Vite, on top of [React Flow](https://reactflow.dev) (`@xyflow/react` v12).
 
 - `src/store/diagramStore.ts`: all diagram state and actions (zustand), undo history, snapping and arrow anchoring
-- `src/geometry/`: pure, unit-tested maths for anchor sides, alignment guides, equal spacing and quick-create placement
+- `src/geometry/`: pure, unit-tested maths for shapes (outlines, sizing to fit text), anchor sides, alignment guides, equal spacing and quick-create placement
 - `src/components/`: canvas wiring, the box node, the arrow edge, guides overlay, toolbar and context menu
 - `src/styles/app.css`: design tokens (light + dark) and all styling

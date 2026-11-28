@@ -20,11 +20,18 @@
   --guide: #f0447f;
   --danger: #d93f3f;
 
-  --radius-box: 10px;
+  --frame-gap: 4px;
+  /* One stroke weight for all selection chrome: frames, handles, dots, selected arrows. */
+  --selection-stroke: 1.5px;
   --radius-panel: 12px;
   --shadow-box: 0 1px 2px rgba(20, 20, 30, 0.06), 0 2px 6px rgba(20, 20, 30, 0.05);
-  --shadow-box-hover: 0 2px 4px rgba(20, 20, 30, 0.07), 0 6px 16px rgba(20, 20, 30, 0.08);
   --shadow-panel: 0 1px 2px rgba(20, 20, 30, 0.06), 0 8px 24px rgba(20, 20, 30, 0.1);
+  --shape-shadow: drop-shadow(0 1px 1px rgba(20, 20, 30, 0.06)) drop-shadow(0 2px 4px rgba(20, 20, 30, 0.05));
+  --shape-shadow-hover: drop-shadow(0 2px 2px rgba(20, 20, 30, 0.07)) drop-shadow(0 6px 10px rgba(20, 20, 30, 0.08));
+
+  --note-bg: #fff4bf;
+  --note-border: #ecd77a;
+  --note-text: #4a3f12;
 
   color-scheme: light dark;
 }
@@ -47,8 +54,13 @@
     --danger: #ff6b6b;
 
     --shadow-box: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3);
-    --shadow-box-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 8px 20px rgba(0, 0, 0, 0.4);
     --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.45);
+    --shape-shadow: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.4)) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.3));
+    --shape-shadow-hover: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 6px 12px rgba(0, 0, 0, 0.4));
+
+    --note-bg: #4a4224;
+    --note-border: #6b5f2e;
+    --note-text: #f3e9c0;
   }
 }
 
@@ -82,11 +94,6 @@ body {
   --xy-background-pattern-color: var(--dot);
   --xy-selection-background-color: var(--accent-soft);
   --xy-selection-border: 1px solid var(--accent);
-  --xy-minimap-background-color: var(--surface);
-  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 70%, transparent);
-  --xy-minimap-mask-stroke-color: var(--border-strong);
-  --xy-minimap-node-background-color: var(--border-strong);
-  --xy-minimap-node-stroke-color: transparent;
   --xy-controls-button-background-color: var(--surface);
   --xy-controls-button-background-color-hover: var(--surface-hover);
   --xy-controls-button-color: var(--text);
@@ -100,15 +107,10 @@ body {
   font-family: var(--font);
 }
 
-.react-flow__controls,
-.react-flow__minimap {
+.react-flow__controls {
   border-radius: var(--radius-panel);
   overflow: hidden;
   border: 1px solid var(--border);
-}
-
-.react-flow__minimap {
-  box-shadow: var(--shadow-panel);
 }
 
 .react-flow__controls-button {
@@ -120,60 +122,110 @@ body {
   opacity: 0.5;
 }
 
-.react-flow__nodesselection-rect {
-  border-radius: 6px;
+/*
+ * No group box around a multi-selection: each item shows its own highlight.
+ * Dragging any selected item still moves them all, and right-click acts on all.
+ */
+.react-flow__nodesselection {
+  display: none;
 }
 
-/* Boxes --------------------------------------------------------------------- */
+/* Shapes -------------------------------------------------------------------
+ * The node element is a transparent container sized in JS (see shapes.ts);
+ * the SVG outline behind the text draws the fill, stroke and shadow.
+ */
 .box {
   position: relative;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 120px;
-  min-height: 48px;
-  padding: 12px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-box);
-  box-shadow: var(--shadow-box);
   color: var(--text);
   font-size: 14px;
   line-height: 1.45;
   text-align: center;
-  transition:
-    box-shadow 0.15s ease,
-    border-color 0.15s ease;
 }
 
-/* Auto-sized boxes hug their text, up to a max width, then wrap. */
-.box.is-auto {
-  width: max-content;
-  max-width: 280px;
+.shape-outline {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  filter: var(--shape-shadow);
+  transition: filter 0.15s ease;
 }
 
-.box:hover {
-  box-shadow: var(--shadow-box-hover);
+.shape-body {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  transition: stroke 0.15s ease;
 }
 
-.box.is-selected {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 1px var(--accent),
-    var(--shadow-box-hover);
+.shape-detail {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-linejoin: round;
 }
 
-.is-connecting .box.is-drop-target:hover {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 3px var(--accent-soft),
-    0 0 0 1px var(--accent);
+.box:hover .shape-outline {
+  filter: var(--shape-shadow-hover);
+}
+
+.shape-note {
+  color: var(--note-text);
+}
+.shape-note .shape-body {
+  fill: var(--note-bg);
+  stroke: var(--note-border);
+}
+.shape-note .shape-detail {
+  fill: var(--note-border);
+  stroke: var(--note-border);
+}
+
+/* Plain text has no outline; show a faint frame when it's empty so it can be found. */
+.shape-text.is-empty::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+}
+
+/*
+ * Selection is a thin frame just outside the shape's bounding box, separate
+ * from its own outline and shadow. The resize handles sit on its corners.
+ */
+.box.is-selected::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--frame-gap) + var(--selection-stroke)) * var(--ctrl-scale));
+  border: calc(var(--selection-stroke) * var(--ctrl-scale)) solid var(--accent);
+  border-radius: calc(4px * var(--ctrl-scale));
+  pointer-events: none;
+}
+
+.is-connecting .box.is-drop-target:hover .shape-body {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.is-connecting .shape-text.is-drop-target:hover::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
 }
 
 .box-text {
+  position: relative; /* above the outline */
+  /* Natural width (up to max-width): the shape is sized from this, so it mustn't shrink to fit. */
+  flex-shrink: 0;
+  width: max-content;
   min-width: 1ch;
-  max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: none;
@@ -186,33 +238,75 @@ body {
   cursor: text;
 }
 
-/* Placeholder is positioned out of flow so it doesn't widen the box. */
+/*
+ * Placeholder is positioned out of flow so it doesn't widen the box. The empty
+ * editor is only a caret wide, so centre on it and don't wrap.
+ */
 .box-editor:empty::before {
   content: 'Type…';
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
   color: var(--text-muted);
   pointer-events: none;
 }
 
-/* Connection points --------------------------------------------------------- */
+/* Zoom-aware controls --------------------------------------------------------
+ * Controls grow gently with zoom (see controlScale in QuickAddOverlay.tsx).
+ * Those inside the zoomed canvas (connection points, selection frame, resize
+ * handles) use --ctrl-scale, which cancels the zoom first. Their elements keep
+ * fixed canvas sizes, because React Flow measures handles to position arrows;
+ * only the visuals are scaled. Never transition these transforms: they change
+ * on every zoom step, and animating them makes the controls wobble.
+ */
+:root {
+  --ui-scale: 1;
+  --ctrl-scale: 1;
+}
+
+/* Connection points ------------------------------------------------------- */
 .react-flow__handle.handle {
-  width: 10px;
+  width: 10px; /* SOURCE_HANDLE_SIZE in OrthogonalEdge.tsx */
   height: 10px;
   min-width: 0;
   min-height: 0;
-  background: var(--surface);
-  border: 1.5px solid var(--accent);
+  background: transparent;
+  border: none;
   border-radius: 50%;
   opacity: 0;
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease,
-    background 0.12s ease;
+  transition: opacity 0.12s ease;
   cursor: crosshair;
   z-index: 2;
+}
+
+/* The visible dot. */
+.react-flow__handle.handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: var(--selection-stroke) solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  transform: translate(-50%, -50%) scale(var(--ctrl-scale));
+  transition: background 0.12s ease;
+}
+
+/* A larger, invisible hit area so the dot is easy to grab. */
+.react-flow__handle.handle::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(var(--ctrl-scale));
 }
 
 .box:hover .react-flow__handle.handle,
@@ -220,14 +314,14 @@ body {
   opacity: 1;
 }
 
-.react-flow__handle.handle:hover {
+.react-flow__handle.handle:hover::after {
   background: var(--accent);
-  scale: 1.35;
+  transform: translate(-50%, -50%) scale(calc(var(--ctrl-scale) * 1.3));
 }
 
 /* Edges end on these; they're never interacted with directly. */
 .react-flow__handle.handle-target {
-  width: 4px;
+  width: 4px; /* TARGET_HANDLE_SIZE in OrthogonalEdge.tsx */
   height: 4px;
   min-width: 0;
   min-height: 0;
@@ -236,14 +330,22 @@ body {
   pointer-events: none;
 }
 
-/* Quick-add buttons ------------------------------------------------------- */
+/* Quick-add buttons (screen space, see QuickAddOverlay) ------------------- */
+.quick-add-toolbar {
+  animation: quick-add-in 0.12s ease-out;
+}
+
+@keyframes quick-add-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .quick-add {
-  position: absolute;
-  z-index: 3;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: calc(24px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
@@ -251,63 +353,50 @@ body {
   color: var(--accent);
   box-shadow: var(--shadow-box);
   cursor: pointer;
-  opacity: 0;
-  visibility: hidden;
-  /* Linger briefly after the pointer leaves so it can travel from box to button. */
   transition:
-    opacity 0.15s ease 0.3s,
-    visibility 0s linear 0.45s,
     background 0.12s ease,
     color 0.12s ease,
-    scale 0.12s ease;
+    border-color 0.12s ease;
 }
 
 .quick-add svg {
-  width: 12px;
-  height: 12px;
+  width: calc(13px * var(--ui-scale));
+  height: calc(13px * var(--ui-scale));
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
 }
 
-.box:hover .quick-add {
-  opacity: 1;
-  visibility: visible;
-  transition-delay: 0s;
-}
-
 .quick-add:hover {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-contrast);
-  scale: 1.12;
-}
-
-.quick-add-top {
-  top: -38px;
-  left: calc(50% - 11px);
-}
-.quick-add-bottom {
-  bottom: -38px;
-  left: calc(50% - 11px);
-}
-.quick-add-left {
-  left: -38px;
-  top: calc(50% - 11px);
-}
-.quick-add-right {
-  right: -38px;
-  top: calc(50% - 11px);
 }
 
 /* Resize controls ------------------------------------------------------- */
 .react-flow__resize-control.resize-handle {
+  z-index: 4; /* above the selection frame */
   width: 8px;
   height: 8px;
   background: var(--surface);
-  border: 1.5px solid var(--accent);
+  border: var(--selection-stroke) solid var(--accent);
   border-radius: 2px;
+  scale: var(--ctrl-scale);
+}
+
+/* Move the handles out onto the selection frame's corners (centre of its line). */
+.react-flow__resize-control.resize-handle.top {
+  margin-top: calc(-1 * (var(--frame-gap) + var(--selection-stroke) / 2) * var(--ctrl-scale));
+}
+.react-flow__resize-control.resize-handle.bottom {
+  margin-top: calc((var(--frame-gap) + var(--selection-stroke) / 2) * var(--ctrl-scale));
+}
+.react-flow__resize-control.resize-handle.left {
+  margin-left: calc(-1 * (var(--frame-gap) + var(--selection-stroke) / 2) * var(--ctrl-scale));
+}
+.react-flow__resize-control.resize-handle.right {
+  margin-left: calc((var(--frame-gap) + var(--selection-stroke) / 2) * var(--ctrl-scale));
 }
 
 .react-flow__resize-control.resize-line {
@@ -322,7 +411,6 @@ body {
 
 .react-flow__edge-path.flow-edge.is-selected {
   stroke: var(--accent);
-  stroke-width: 2;
 }
 
 .react-flow__edge:hover .react-flow__edge-path.flow-edge:not(.is-selected) {
@@ -346,11 +434,12 @@ body {
   fill: var(--accent);
 }
 
-.react-flow__edge.selected .react-flow__edgeupdater {
+/* Arrow end handles for re-routing: only when one arrow is selected on its own. */
+.single-edge-selected .react-flow__edge.selected .react-flow__edgeupdater {
   fill: var(--surface);
   stroke: var(--accent);
-  stroke-width: 1.5;
-  r: 5px;
+  stroke-width: calc(var(--selection-stroke) * var(--ctrl-scale));
+  r: calc(5px * var(--ctrl-scale));
 }
 
 /* Alignment + spacing guides ---------------------------------------------- */
@@ -439,13 +528,32 @@ body {
   stroke-linejoin: round;
 }
 
-.tool-primary {
-  padding: 0 12px 0 10px;
+.toolbar-group-item {
+  display: contents;
+}
+
+.tool-shape {
+  padding: 0;
   cursor: grab;
 }
 
-.tool-primary svg rect {
-  stroke: var(--accent);
+.tool-shape:active {
+  cursor: grabbing;
+}
+
+/* Shape icons (toolbar + menu) ---------------------------------------------- */
+.shape-icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shape-icon-note path:first-child {
+  fill: var(--note-bg);
 }
 
 .toolbar-divider {
@@ -495,6 +603,53 @@ body {
 .menu-item:hover:not(:disabled),
 .menu-item:focus-visible {
   background: var(--accent-soft);
+}
+
+.menu-shapes {
+  padding: 2px 2px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-shapes:last-child {
+  margin-bottom: 0;
+  border-bottom: none;
+}
+
+.menu-caption {
+  padding: 6px 8px 6px;
+  color: var(--text-muted);
+  font: 500 11px/1 var(--font);
+}
+
+.menu-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 36px);
+  gap: 2px;
+}
+
+.menu-shape {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.menu-shape:hover,
+.menu-shape:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.menu-shape.is-current {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .menu-item.is-danger {

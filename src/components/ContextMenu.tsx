@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SHAPE_ORDER, SHAPES, type ShapeType } from '../geometry/shapes';
+import ShapeIcon from './ShapeIcon';
 
 export interface MenuItem {
   label: string;
@@ -8,10 +10,20 @@ export interface MenuItem {
   onSelect: () => void;
 }
 
+/** A labelled grid of shape buttons inside the menu. */
+export interface ShapePickerEntry {
+  kind: 'shapes';
+  label: string;
+  current?: ShapeType;
+  onPick: (shape: ShapeType) => void;
+}
+
+export type MenuEntry = MenuItem | ShapePickerEntry;
+
 interface Props {
   x: number;
   y: number;
-  items: MenuItem[];
+  items: MenuEntry[];
   onClose: () => void;
 }
 
@@ -61,22 +73,46 @@ export default function ContextMenu({ x, y, items, onClose }: Props) {
       style={position}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          className={item.danger ? 'menu-item is-danger' : 'menu-item'}
-          disabled={item.disabled}
-          onClick={() => {
-            onClose();
-            item.onSelect();
-          }}
-        >
-          <span>{item.label}</span>
-          {item.shortcut && <kbd>{item.shortcut}</kbd>}
-        </button>
-      ))}
+      {items.map((item) =>
+        'kind' in item ? (
+          <div key={item.label} className="menu-shapes" role="group" aria-label={item.label}>
+            <div className="menu-caption">{item.label}</div>
+            <div className="menu-shape-grid">
+              {SHAPE_ORDER.map((shape) => (
+                <button
+                  key={shape}
+                  type="button"
+                  role="menuitem"
+                  className={shape === item.current ? 'menu-shape is-current' : 'menu-shape'}
+                  title={SHAPES[shape].label}
+                  aria-label={SHAPES[shape].label}
+                  onClick={() => {
+                    onClose();
+                    item.onPick(shape);
+                  }}
+                >
+                  <ShapeIcon shape={shape} />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            className={item.danger ? 'menu-item is-danger' : 'menu-item'}
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            <span>{item.label}</span>
+            {item.shortcut && <kbd>{item.shortcut}</kbd>}
+          </button>
+        ),
+      )}
     </div>
   );
 }

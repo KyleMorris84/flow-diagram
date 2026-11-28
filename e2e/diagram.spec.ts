@@ -7,6 +7,7 @@ interface NodeInfo {
   width: number;
   height: number;
   text: string;
+  shape: string;
   selected: boolean;
   fixedWidth?: number;
 }
@@ -29,6 +30,7 @@ async function diagram(page: Page): Promise<{ nodes: NodeInfo[]; edges: EdgeInfo
         width: n.measured?.width ?? 0,
         height: n.measured?.height ?? 0,
         text: n.data.text,
+        shape: n.data.shape ?? 'process',
         selected: !!n.selected,
         fixedWidth: n.data.fixedWidth,
       })),
@@ -38,10 +40,10 @@ async function diagram(page: Page): Promise<{ nodes: NodeInfo[]; edges: EdgeInfo
   });
 }
 
-/** Right-click → "Add box here" at a screen point, type text, commit with Escape. */
-async function addBoxAt(page: Page, x: number, y: number, text: string) {
+/** Right-click → "Add shape here" at a screen point, type text, commit with Escape. */
+async function addBoxAt(page: Page, x: number, y: number, text: string, shape = 'Process') {
   await page.mouse.click(x, y, { button: 'right' });
-  await page.getByRole('menuitem', { name: 'Add box here' }).click();
+  await page.getByRole('group', { name: 'Add shape here' }).getByRole('menuitem', { name: shape, exact: true }).click();
   await page.keyboard.type(text);
   await page.keyboard.press('Escape');
 }
@@ -88,7 +90,7 @@ test('opens straight to an empty canvas with a hint', async ({ page }) => {
 });
 
 test('toolbar creates a box in edit mode, and the box grows with its text', async ({ page }) => {
-  await page.getByRole('button', { name: /Box/ }).click();
+  await page.getByRole('button', { name: 'Add Process' }).click();
   await expect(page.getByRole('textbox', { name: 'Box text' })).toBeFocused();
   await page.keyboard.type('Hi');
   await page.keyboard.press('Escape');
@@ -142,7 +144,7 @@ test('quick-add button creates a connected box one gap away', async ({ page }) =
   const [a] = (await diagram(page)).nodes;
   const ca = await centerOf(page, a.id);
   await page.mouse.move(ca.x, ca.y);
-  await nodeLocator(page, a.id).getByRole('button', { name: 'Add connected box right' }).click();
+  await page.getByRole('button', { name: 'Add connected box right' }).click();
   await page.keyboard.type('Next');
   await page.keyboard.press('Escape');
 
@@ -291,4 +293,146 @@ test('diagram survives a page reload', async ({ page }) => {
   await page.reload();
   const d = await diagram(page);
   expect(d.nodes.map((n) => n.text)).toEqual(['A', 'B']);
+});
+
+test.describe('shapes', () => {
+  test('toolbar adds a decision diamond that grows to fit its text inside the outline', async ({ page }) => {
+    await page.getByRole('button', { name: 'Add Decision' }).click();
+    await page.keyboard.type('Is the item in stock?');
+    await page.keyboard.press('Escape');
+    const [n] = (await diagram(page)).nodes;
+    expect(n.shape).toBe('decision');
+    const text = (await nodeLocator(page, n.id).locator('.box-text').boundingBox())!;
+    // A w×h text block fits inside a W×H diamond when w/W + h/H ≤ 1.
+    expect(text.width / n.width + text.height / n.height).toBeLessThanOrEqual(1);
+  });
+
+  test('right-click adds any shape at the cursor', async ({ page }) => {
+    await addBoxAt(page, 400, 300, 'Users', 'Database');
+    const [n] = (await diagram(page)).nodes;
+    expect(n.shape).toBe('database');
+    await expect(nodeLocator(page, n.id).locator('.shape-outline .shape-detail')).toHaveCount(1);
+  });
+
+  test('quick-add copies the source shape, but a decision leads to a process box', async ({ page }) => {
+    await addBoxAt(page, 300, 300, 'Start', 'Start / End');
+    const [start] = (await diagram(page)).nodes;
+    await page.mouse.move(...(Object.values(await centerOf(page, start.id)).slice(0, 2) as [number, number]));
+    await page.getByRole('button', { name: 'Add connected box right' }).click();
+    await page.keyboard.press('Escape');
+
+    await addBoxAt(page, 300, 500, 'Ok?', 'Decision');
+    const decision = (await diagram(page)).nodes[2];
+    const c = await centerOf(page, decision.id);
+    await page.mouse.move(c.x, c.y);
+    await page.getByRole('button', { name: 'Add connected box right' }).click();
+    await page.keyboard.press('Escape');
+
+    const shapes = (await diagram(page)).nodes.map((n) => n.shape);
+    expect(shapes).toEqual(['terminator', 'terminator', 'decision', 'process']);
+  });
+
+  test('change shape from the context menu keeps text and arrows', async ({ page }) => {
+    await addBoxAt(page, 300, 300, 'A');
+    await addBoxAt(page, 600, 300, 'B');
+    const [a, b] = (await diagram(page)).nodes;
+    await page.evaluate(([x, y]) => (window as any).__diagram.getState().connect(x, y), [a.id, b.id]);
+
+    const c = await centerOf(page, a.id);
+    await page.mouse.click(c.x, c.y, { button: 'right' });
+    await page.getByRole('group', { name: 'Change shape' }).getByRole('menuitem', { name: 'Ellipse' }).click();
+
+    const d = await diagram(page);
+    expect(d.nodes[0]).toMatchObject({ shape: 'ellipse', text: 'A' });
+    expect(d.edges).toHaveLength(1);
+    await page.keyboard.press('Control+z');
+    expect((await diagram(page)).nodes[0].shape).toBe('process');
+  });
+});
+
+test.describe('visual regressions', () => {
+  test('quick-add buttons sit above neighbouring boxes', async ({ page }) => {
+    await addBoxAt(page, 400, 300, 'Top');
+    await addBoxAt(page, 400, 395, 'Just below');
+    const [top] = (await diagram(page)).nodes;
+    const c = await centerOf(page, top.id);
+    await page.mouse.move(c.x, c.y);
+    const button = page.getByRole('button', { name: 'Add connected box bottom' });
+    const b = (await button.boundingBox())!;
+    // Whatever is on top at the button's centre must be the button itself.
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null,
+      [b.x + b.width / 2, b.y + b.height / 2],
+    );
+    expect(hit).toBe('Add connected box bottom');
+  });
+
+  test('controls grow gently with zoom, not in proportion to it', async ({ page }) => {
+    await addBoxAt(page, 640, 360, 'Zoom me');
+    const [n] = (await diagram(page)).nodes;
+    const measure = async () => {
+      const c = await centerOf(page, n.id);
+      await page.mouse.move(c.x, c.y);
+      const button = (await page.getByRole('button', { name: 'Add connected box right' }).boundingBox())!.width;
+      const zoom = await page
+        .locator('.react-flow__viewport')
+        .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+      return { button, zoom };
+    };
+    const before = await measure();
+    await page.mouse.move(640, 360);
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(300);
+    const after = await measure();
+    const zoomRatio = after.zoom / before.zoom;
+    expect(zoomRatio).toBeGreaterThan(2);
+    expect(after.button).toBeGreaterThan(before.button * 1.2);
+    expect(after.button).toBeLessThan(before.button * zoomRatio * 0.8);
+  });
+
+  test('a multi-selection has no extra group box', async ({ page }) => {
+    await addBoxAt(page, 300, 300, 'One');
+    await addBoxAt(page, 550, 300, 'Two');
+    await drag(page, { x: 150, y: 200 }, { x: 700, y: 400 });
+    await expect(page.locator('.react-flow__nodesselection-rect')).toBeHidden();
+  });
+
+  test('the typing placeholder stays on one line', async ({ page }) => {
+    await page.getByRole('button', { name: 'Add Sticky note' }).click();
+    const placeholderHeight = await page
+      .getByRole('textbox', { name: 'Box text' })
+      .evaluate((el) => {
+        const cs = getComputedStyle(el, '::before');
+        return { whiteSpace: cs.whiteSpace };
+      });
+    // Either value means "never wrap" (contenteditable keeps whitespace, so Chrome reports `pre`).
+    expect(['nowrap', 'pre']).toContain(placeholderHeight.whiteSpace);
+  });
+
+  test('changing shape keeps the node centred', async ({ page }) => {
+    await addBoxAt(page, 500, 300, 'A wide process box label');
+    const before = (await diagram(page)).nodes[0];
+    const c = await centerOf(page, before.id);
+    await page.mouse.click(c.x, c.y, { button: 'right' });
+    await page.getByRole('group', { name: 'Change shape' }).getByRole('menuitem', { name: 'Circle' }).click();
+    await expect.poll(async () => (await diagram(page)).nodes[0].width).not.toBe(before.width);
+    const after = (await diagram(page)).nodes[0];
+    expect(after.x + after.width / 2).toBeCloseTo(before.x + before.width / 2, 0);
+    expect(after.y + after.height / 2).toBeCloseTo(before.y + before.height / 2, 0);
+  });
+
+  test('arrows end in the arrowhead tip, exactly at the target edge', async ({ page }) => {
+    await addBoxAt(page, 400, 200, 'A');
+    await addBoxAt(page, 400, 400, 'B');
+    const [a, b] = (await diagram(page)).nodes;
+    await page.evaluate(([x, y]) => (window as any).__diagram.getState().connect(x, y), [a.id, b.id]);
+    const d = await page.locator('.react-flow__edge-path').getAttribute('d');
+    const end = d!.trim().split(/[ML ,]+/).filter(Boolean).map(Number).slice(-1)[0];
+    // The line stops inside the 10px-long arrowhead, short of the target's top edge…
+    expect(b.y - end).toBeGreaterThan(3);
+    expect(b.y - end).toBeLessThan(10);
+    // …and starts exactly on the source's bottom edge.
+    const start = d!.trim().split(/[ML ,]+/).filter(Boolean).map(Number).slice(0, 2)[1];
+    expect(start).toBeCloseTo(a.y + a.height, 0);
+  });
 });

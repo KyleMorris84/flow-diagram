@@ -122,3 +122,21 @@ describe('resizing', () => {
     expect(node.height).toBeUndefined();
   });
 });
+
+describe('centring', () => {
+  it('grows around the centre when content changes the size (typing, changing shape)', () => {
+    const a = addMeasuredBox(0, 0);
+    const before = s().nodes[0].position;
+    s().onNodesChange([{ type: 'dimensions', id: a, dimensions: { width: 200, height: 64 } }]);
+    expect(s().nodes[0].position).toEqual({ x: before.x - 40, y: before.y - 8 });
+  });
+
+  it('does not re-centre during a manual resize', () => {
+    const a = addMeasuredBox(0, 0);
+    const before = s().nodes[0].position;
+    s().onNodesChange([
+      { type: 'dimensions', id: a, resizing: true, setAttributes: true, dimensions: { width: 200, height: 64 } },
+    ]);
+    expect(s().nodes[0].position).toEqual(before);
+  });
+});

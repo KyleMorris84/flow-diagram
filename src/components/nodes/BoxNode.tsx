@@ -1,7 +1,8 @@
 import { Handle, NodeResizer, Position, useConnection, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { handleInsets, SHAPES, shapeLayout, shapeOutline, type ShapeType } from '../../geometry/shapes';
 import { SIDES, type Side } from '../../geometry/types';
-import { MIN_HEIGHT, MIN_WIDTH, useDiagram, type BoxNode as BoxNodeType } from '../../store/diagramStore';
+import { useDiagram, type BoxNode as BoxNodeType } from '../../store/diagramStore';
 
 const POSITION: Record<Side, Position> = {
   top: Position.Top,
@@ -10,46 +11,90 @@ const POSITION: Record<Side, Position> = {
   left: Position.Left,
 };
 
+/** Tracks an element's layout size (unaffected by canvas zoom). */
+function useElementSize(el: HTMLElement | null) {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const measure = (width: number, height: number) =>
+      setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    measure(el.offsetWidth, el.offsetHeight);
+    const observer = new ResizeObserver(([entry]) => {
+      const box = entry.borderBoxSize?.[0];
+      if (box) measure(Math.ceil(box.inlineSize), Math.ceil(box.blockSize));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [el]);
+  return size;
+}
+
+export function ShapeOutline({ shape, width, height }: { shape: ShapeType; width: number; height: number }) {
+  const outline = shapeOutline(shape, width, height);
+  if (!outline) return null;
+  return (
+    <svg className="shape-outline" width={width} height={height} aria-hidden="true">
+      <path className="shape-body" d={outline.body} />
+      {outline.detail && <path className="shape-detail" d={outline.detail} />}
+    </svg>
+  );
+}
+
 function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   const editing = useDiagram((s) => s.editingId === id);
   const startEditing = useDiagram((s) => s.startEditing);
-  const quickCreate = useDiagram((s) => s.quickCreate);
   const beginAction = useDiagram((s) => s.beginAction);
   const endAction = useDiagram((s) => s.endAction);
-  const connecting = useConnection((c) => c.inProgress);
   const isDropTarget = useConnection((c) => c.inProgress && c.fromNode.id !== id);
   const updateNodeInternals = useUpdateNodeInternals();
 
-  // Re-measure connection points whenever the box changes size, otherwise React Flow
-  // can keep stale positions after a box shrinks and arrows attach off-centre.
+  const shape = data.shape ?? 'process';
+  const spec = SHAPES[shape];
+  const [textEl, setTextEl] = useState<HTMLElement | null>(null);
+  const textSize = useElementSize(textEl);
+  const layout = shapeLayout(shape, textSize, data);
+  const [top, right, bottom, left] = spec.insets;
+  const insets = handleInsets(shape, layout.width, layout.height);
+
+  // Re-measure connection points whenever the box changes size or shape, otherwise
+  // React Flow can keep stale positions and arrows attach off-centre.
   useEffect(() => {
     updateNodeInternals(id);
-  }, [id, data.text, data.fixedWidth, data.minHeight, editing, updateNodeInternals]);
+  }, [id, shape, layout.width, layout.height, editing, updateNodeInternals]);
 
   const classes = [
     'box',
+    `shape-${shape}`,
     selected && 'is-selected',
     editing && 'is-editing',
     isDropTarget && 'is-drop-target',
-    data.fixedWidth ? 'is-fixed' : 'is-auto',
+    !data.text && !editing && 'is-empty',
   ]
     .filter(Boolean)
     .join(' ');
 
+  const handleStyle = (side: Side): CSSProperties | undefined =>
+    insets[side] ? { [side]: insets[side] } : undefined;
+
   return (
     <div
       className={classes}
-      style={{ width: data.fixedWidth, minHeight: data.minHeight }}
+      style={{ width: layout.width, height: layout.height, padding: `${top}px ${right}px ${bottom}px ${left}px` }}
       onDoubleClick={(e) => {
         if (editing) return;
         e.stopPropagation();
         startEditing(id);
       }}
     >
+      <ShapeOutline shape={shape} width={layout.width} height={layout.height} />
+
       <NodeResizer
         isVisible={!!selected && !editing && !dragging}
-        minWidth={MIN_WIDTH}
-        minHeight={MIN_HEIGHT}
+        minWidth={spec.minWidth}
+        minHeight={spec.minHeight}
+        keepAspectRatio={spec.square}
+        // Handle size follows the zoom gently in CSS instead (see --ctrl-scale).
+        autoScale={false}
         lineClassName="resize-line"
         handleClassName="resize-handle"
         onResizeStart={beginAction}
@@ -64,47 +109,51 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
           type="target"
           position={POSITION[side]}
           className="handle-target"
+          style={handleStyle(side)}
           isConnectableStart={false}
         />
       ))}
       {SIDES.map((side) => (
-        <Handle key={`s-${side}`} id={`s-${side}`} type="source" position={POSITION[side]} className="handle" />
+        <Handle
+          key={`s-${side}`}
+          id={`s-${side}`}
+          type="source"
+          position={POSITION[side]}
+          className="handle"
+          style={handleStyle(side)}
+        />
       ))}
 
       {editing ? (
-        <TextEditor id={id} />
+        <TextEditor id={id} measureRef={setTextEl} maxWidth={layout.textMaxWidth} />
       ) : (
-        <div className="box-text">{data.text}</div>
+        <div ref={setTextEl} className="box-text" style={{ maxWidth: layout.textMaxWidth }}>
+          {data.text}
+        </div>
       )}
 
-      {!editing && !dragging && !connecting &&
-        SIDES.map((side) => (
-          <button
-            key={side}
-            type="button"
-            className={`quick-add quick-add-${side} nodrag nopan`}
-            aria-label={`Add connected box ${side}`}
-            title="Add connected box"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              quickCreate(id, side);
-            }}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
-          </button>
-        ))}
     </div>
   );
 }
 
-function TextEditor({ id }: { id: string }) {
+interface TextEditorProps {
+  id: string;
+  measureRef: (el: HTMLElement | null) => void;
+  maxWidth: number;
+}
+
+function TextEditor({ id, measureRef, maxWidth }: TextEditorProps) {
   const ref = useRef<HTMLDivElement>(null);
   const setText = useDiagram((s) => s.setText);
   const stopEditing = useDiagram((s) => s.stopEditing);
   const caretAtEnd = useDiagram((s) => s.caretAtEnd);
+  const setRefs = useCallback(
+    (el: HTMLDivElement | null) => {
+      ref.current = el;
+      measureRef(el);
+    },
+    [measureRef],
+  );
 
   // Uncontrolled after mount so React never moves the caret while typing.
   useLayoutEffect(() => {
@@ -143,8 +192,9 @@ function TextEditor({ id }: { id: string }) {
 
   return (
     <div
-      ref={ref}
+      ref={setRefs}
       className="box-text box-editor nodrag nopan nowheel"
+      style={{ maxWidth }}
       contentEditable="plaintext-only"
       suppressContentEditableWarning
       role="textbox"

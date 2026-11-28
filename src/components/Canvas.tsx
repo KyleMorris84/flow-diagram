@@ -4,7 +4,6 @@ import {
   ConnectionLineType,
   ConnectionMode,
   Controls,
-  MiniMap,
   ReactFlow,
   useConnection,
   useReactFlow,
@@ -16,12 +15,14 @@ import {
 } from '@xyflow/react';
 import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import { useDiagram, type BoxNode as BoxNodeType, type FlowEdge } from '../store/diagramStore';
+import type { ShapeType } from '../geometry/shapes';
+import { shapeOf, useDiagram, type BoxNode as BoxNodeType, type FlowEdge } from '../store/diagramStore';
 import AlignmentGuides from './AlignmentGuides';
-import ContextMenu, { type MenuItem } from './ContextMenu';
+import ContextMenu, { type MenuEntry, type MenuItem } from './ContextMenu';
 import OrthogonalEdge, { ArrowMarkers } from './edges/OrthogonalEdge';
+import QuickAddOverlay, { quickAddHover, ZoomCssVariables } from './QuickAddOverlay';
 import BoxNode from './nodes/BoxNode';
-import { BOX_DRAG_TYPE } from './Toolbar';
+import { SHAPE_DRAG_TYPE } from './Toolbar';
 
 const nodeTypes = { box: BoxNode };
 const edgeTypes = { orthogonal: OrthogonalEdge };
@@ -64,6 +65,10 @@ export default function Canvas() {
   const onNodesChange = useDiagram((s) => s.onNodesChange);
   const onEdgesChange = useDiagram((s) => s.onEdgesChange);
   const connecting = useConnection((c) => c.inProgress);
+  // Arrow end handles (for re-routing) only make sense when one arrow is selected on its own.
+  const singleEdgeSelected = useDiagram(
+    (s) => !s.nodes.some((n) => n.selected) && s.edges.filter((e) => e.selected).length === 1,
+  );
   const { screenToFlowPosition, fitView } = useReactFlow();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const rightDownAt = useRef<PointerLike | null>(null);
@@ -111,11 +116,14 @@ export default function Canvas() {
   const onDragStart = useCallback(() => {
     blurEditor();
     setMenu(null);
-    useDiagram.getState().beginAction();
+    const { beginAction, setDragging } = useDiagram.getState();
+    setDragging(true);
+    beginAction();
   }, []);
   const onDragStop = useCallback(() => {
-    const { endAction, clearGuides } = useDiagram.getState();
+    const { endAction, clearGuides, setDragging } = useDiagram.getState();
     clearGuides();
+    setDragging(false);
     endAction();
   }, []);
 
@@ -153,7 +161,7 @@ export default function Canvas() {
     setMenu({ kind: 'selection', x: e.clientX, y: e.clientY });
   };
 
-  const menuItems = useMemo((): MenuItem[] => {
+  const menuItems = useMemo((): MenuEntry[] => {
     if (!menu) return [];
     const s = useDiagram.getState();
     const editItems: MenuItem[] = [
@@ -164,15 +172,22 @@ export default function Canvas() {
     switch (menu.kind) {
       case 'pane':
         return [
-          { label: 'Add box here', onSelect: () => s.addBox(menu.flow) },
+          { kind: 'shapes', label: 'Add shape here', onPick: (shape) => s.addBox(menu.flow, shape) },
           { label: 'Paste', shortcut: 'Ctrl+V', disabled: !s.clipboard, onSelect: s.paste },
           { label: 'Select all', shortcut: 'Ctrl+A', disabled: s.nodes.length === 0, onSelect: s.selectAll },
           { label: 'Fit to screen', disabled: s.nodes.length === 0, onSelect: () => fitView({ padding: 0.2, maxZoom: 1, duration: 300 }) },
         ];
-      case 'node':
-        return [{ label: 'Edit text', shortcut: 'Enter', onSelect: () => s.startEditing(menu.id) }, ...editItems];
+      case 'node': {
+        const node = s.nodes.find((n) => n.id === menu.id);
+        const multiple = s.nodes.filter((n) => n.selected).length > 1;
+        return [
+          ...(multiple ? [] : [{ label: 'Edit text', shortcut: 'Enter', onSelect: () => s.startEditing(menu.id) }]),
+          { kind: 'shapes', label: 'Change shape', current: node && !multiple ? shapeOf(node) : undefined, onPick: s.setShape },
+          ...editItems,
+        ];
+      }
       case 'selection':
-        return editItems;
+        return [{ kind: 'shapes', label: 'Change shape', onPick: s.setShape }, ...editItems];
       case 'edge':
         return [{ label: 'Delete arrow', shortcut: 'Del', danger: true, onSelect: s.deleteSelected }];
     }
@@ -180,21 +195,24 @@ export default function Canvas() {
 
   return (
     <div
-      className={connecting ? 'canvas is-connecting' : 'canvas'}
+      className={['canvas', connecting && 'is-connecting', singleEdgeSelected && 'single-edge-selected']
+        .filter(Boolean)
+        .join(' ')}
       onPointerDownCapture={(e) => {
         if (e.button === 2) rightDownAt.current = { clientX: e.clientX, clientY: e.clientY };
       }}
       onContextMenu={(e) => e.preventDefault()}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes(BOX_DRAG_TYPE)) {
+        if (e.dataTransfer.types.includes(SHAPE_DRAG_TYPE)) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
         }
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes(BOX_DRAG_TYPE)) return;
+        const shape = e.dataTransfer.getData(SHAPE_DRAG_TYPE) as ShapeType;
+        if (!shape) return;
         e.preventDefault();
-        useDiagram.getState().addBox(screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+        useDiagram.getState().addBox(screenToFlowPosition({ x: e.clientX, y: e.clientY }), shape);
       }}
     >
       <ArrowMarkers />
@@ -220,6 +238,8 @@ export default function Canvas() {
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
         onSelectionContextMenu={onSelectionContextMenu}
+        onNodeMouseEnter={(_, node) => quickAddHover.enter(node.id)}
+        onNodeMouseLeave={quickAddHover.leave}
         onMove={(_, viewport) => useDiagram.getState().setZoom(viewport.zoom)}
         connectionMode={ConnectionMode.Loose}
         connectionLineType={ConnectionLineType.SmoothStep}
@@ -244,15 +264,16 @@ export default function Canvas() {
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} />
         <Controls position="bottom-left" showInteractive={false} fitViewOptions={{ padding: 0.2, maxZoom: 1, duration: 300 }} />
-        <MiniMap position="bottom-right" pannable zoomable nodeBorderRadius={6} />
         <AlignmentGuides />
+        <QuickAddOverlay />
+        <ZoomCssVariables />
       </ReactFlow>
 
       {nodes.length === 0 && (
         <div className="empty-hint" aria-hidden="true">
           <p className="empty-hint-title">Start your diagram</p>
           <p>
-            Click <strong>Box</strong> above, or right-click the canvas.
+            Pick a shape above, or right-click the canvas.
             <br />
             Right-drag to pan · scroll to zoom
           </p>

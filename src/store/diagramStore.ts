@@ -11,19 +11,20 @@ import { create } from 'zustand';
 import { pickSides } from '../geometry/anchors';
 import type { GuideLine } from '../geometry/guides';
 import { quickCreatePosition } from '../geometry/placement';
+import { quickCreateShape, SHAPES, type ShapeType } from '../geometry/shapes';
 import { snapRect } from '../geometry/snap';
 import type { SpacingMarker } from '../geometry/spacing';
 import { rectsOverlap, type Rect, type Side } from '../geometry/types';
 import { loadDiagram } from './persistence';
 
-export const MIN_WIDTH = 120;
-export const MIN_HEIGHT = 48;
 const SNAP_SCREEN_PX = 6;
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 24;
 
 export type BoxData = {
   text: string;
+  /** Missing means 'process' (diagrams saved before shapes existed). */
+  shape?: ShapeType;
   /** Set once the user resizes the box: width is fixed and text wraps. */
   fixedWidth?: number;
   /** Set once the user resizes the box: height never drops below this. */
@@ -45,6 +46,10 @@ interface DiagramState extends Snapshot {
   spacings: SpacingMarker[];
   zoom: number;
   snapDisabled: boolean;
+  /** The node whose "+" buttons are showing. */
+  hoveredId: string | null;
+  /** A node drag is in progress. */
+  isDragging: boolean;
   past: Snapshot[];
   future: Snapshot[];
   pending: Snapshot | null;
@@ -55,13 +60,17 @@ interface DiagramState extends Snapshot {
   onEdgesChange: (changes: EdgeChange<FlowEdge>[]) => void;
   setZoom: (zoom: number) => void;
   setSnapDisabled: (disabled: boolean) => void;
+  setHoveredId: (id: string | null) => void;
+  setDragging: (dragging: boolean) => void;
   clearGuides: () => void;
 
-  addBox: (center: XYPosition) => string;
+  addBox: (center: XYPosition, shape?: ShapeType) => string;
   quickCreate: (sourceId: string, side: Side) => string | null;
   connect: (source: string, target: string) => void;
   reconnect: (edgeId: string, source: string, target: string) => void;
   setText: (id: string, text: string) => void;
+  /** Changes the shape of every selected node, keeping text, size and arrows. */
+  setShape: (shape: ShapeType) => void;
   startEditing: (id: string, replaceWith?: string) => void;
   stopEditing: () => void;
 
@@ -85,12 +94,15 @@ interface DiagramState extends Snapshot {
 
 const newId = () => crypto.randomUUID().slice(0, 8);
 
+export const shapeOf = (node: BoxNode): ShapeType => node.data.shape ?? 'process';
+
 export function nodeRect(node: BoxNode): Rect {
+  const spec = SHAPES[shapeOf(node)];
   return {
     x: node.position.x,
     y: node.position.y,
-    width: node.measured?.width ?? node.width ?? node.data.fixedWidth ?? MIN_WIDTH,
-    height: node.measured?.height ?? node.height ?? node.data.minHeight ?? MIN_HEIGHT,
+    width: node.measured?.width ?? node.width ?? node.data.fixedWidth ?? spec.minWidth,
+    height: node.measured?.height ?? node.height ?? node.data.minHeight ?? spec.minHeight,
   };
 }
 
@@ -159,6 +171,8 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     spacings: [],
     zoom: 1,
     snapDisabled: false,
+    hoveredId: null,
+    isDragging: false,
     past: [],
     future: [],
     pending: null,
@@ -166,7 +180,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     pasteCount: 0,
 
     onNodesChange: (incoming) => {
-      const { nodes, edges, snapDisabled, zoom, editingId } = get();
+      const { nodes, edges, snapDisabled, zoom } = get();
       const dataUpdates = new Map<string, Partial<BoxData>>();
       const positionShifts = new Map<string, XYPosition>();
 
@@ -177,13 +191,13 @@ export const useDiagram = create<DiagramState>()((set, get) => {
           dataUpdates.set(change.id, { fixedWidth: Math.round(width), minHeight: Math.round(height) });
           return { ...change, setAttributes: undefined };
         }
-        // Typing: grow around the centre so the box stays lined up with its neighbours.
-        // Auto-sized boxes grow both ways; resized boxes have a fixed width, so only height.
-        if (change.type === 'dimensions' && !change.resizing && change.dimensions && change.id === editingId) {
-          const node = nodes.find((n) => n.id === change.id);
-          const prev = node?.measured;
-          if (node && prev?.width && prev?.height) {
-            const dx = node.data.fixedWidth ? 0 : (change.dimensions.width - prev.width) / 2;
+        // Size changed by its content (typing, changing shape): grow/shrink around the
+        // centre so the node stays lined up with its neighbours and arrows stay straight.
+        // Manual resizes (resizing: true) are anchored by the handle instead.
+        if (change.type === 'dimensions' && !change.resizing && change.dimensions) {
+          const prev = nodes.find((n) => n.id === change.id)?.measured;
+          if (prev?.width && prev?.height) {
+            const dx = (change.dimensions.width - prev.width) / 2;
             const dy = (change.dimensions.height - prev.height) / 2;
             if (dx || dy) positionShifts.set(change.id, { x: dx, y: dy });
           }
@@ -260,20 +274,25 @@ export const useDiagram = create<DiagramState>()((set, get) => {
 
     setZoom: (zoom) => set({ zoom }),
     setSnapDisabled: (snapDisabled) => set({ snapDisabled }),
+    setHoveredId: (hoveredId) => {
+      if (get().hoveredId !== hoveredId) set({ hoveredId });
+    },
+    setDragging: (isDragging) => set({ isDragging }),
     clearGuides: () => set({ guides: [], spacings: [] }),
 
-    addBox: (center) => {
+    addBox: (center, shape = 'process') => {
       // Creating + typing the first text is one undo step: it ends when editing stops.
       get().beginAction();
       const id = newId();
+      const { minWidth, minHeight } = SHAPES[shape];
       const node: BoxNode = {
         id,
         type: 'box',
-        position: { x: Math.round(center.x - MIN_WIDTH / 2), y: Math.round(center.y - MIN_HEIGHT / 2) },
+        position: { x: Math.round(center.x - minWidth / 2), y: Math.round(center.y - minHeight / 2) },
         // Lets React Flow show the node on its first render so the editor can take focus at once.
-        initialWidth: MIN_WIDTH,
-        initialHeight: MIN_HEIGHT,
-        data: { text: '' },
+        initialWidth: minWidth,
+        initialHeight: minHeight,
+        data: { text: '', ...(shape !== 'process' ? { shape } : {}) },
         selected: true,
       };
       const nodes = get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
@@ -292,11 +311,13 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (!source) return null;
       get().beginAction();
       const sourceRect = nodeRect(source);
-      const { fixedWidth, minHeight } = source.data;
-      // Copy the source's size if the user has set one; otherwise use the default size.
+      const shape = quickCreateShape(shapeOf(source));
+      const spec = SHAPES[shape];
+      // Same shape: copy the source's size if the user has set one. Otherwise use the default size.
+      const fixedWidth = shape === shapeOf(source) ? source.data.fixedWidth : undefined;
       const size = fixedWidth
-        ? { width: fixedWidth, height: Math.max(minHeight ?? MIN_HEIGHT, sourceRect.height) }
-        : { width: MIN_WIDTH, height: MIN_HEIGHT };
+        ? { width: fixedWidth, height: Math.max(source.data.minHeight ?? spec.minHeight, sourceRect.height) }
+        : { width: spec.minWidth, height: spec.minHeight };
       const others = nodes.filter((n) => n.id !== sourceId).map(nodeRect);
       const position = quickCreatePosition(sourceRect, side, size, others);
       const id = newId();
@@ -306,7 +327,11 @@ export const useDiagram = create<DiagramState>()((set, get) => {
         position,
         initialWidth: size.width,
         initialHeight: size.height,
-        data: { text: '', ...(fixedWidth ? { fixedWidth, minHeight: size.height } : {}) },
+        data: {
+          text: '',
+          ...(shape !== 'process' ? { shape } : {}),
+          ...(fixedWidth ? { fixedWidth, minHeight: size.height } : {}),
+        },
         selected: true,
       };
       const nextNodes = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), node];
@@ -336,6 +361,16 @@ export const useDiagram = create<DiagramState>()((set, get) => {
 
     setText: (id, text) =>
       set({ nodes: get().nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, text } } : n)) }),
+
+    setShape: (shape) => {
+      const { nodes, edges } = get();
+      if (!nodes.some((n) => n.selected && shapeOf(n) !== shape)) return;
+      get().checkpoint();
+      setDocument(
+        nodes.map((n) => (n.selected && shapeOf(n) !== shape ? { ...n, data: { ...n.data, shape } } : n)),
+        edges,
+      );
+    },
 
     startEditing: (id, replaceWith) => {
       get().beginAction();
