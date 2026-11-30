@@ -37,7 +37,7 @@ export type EdgeData = {
   /** Set when the user re-routed this end onto a specific side: it stays there. */
   sourceSide?: Side;
   targetSide?: Side;
-  /** Where along a pinned side (0–1 from its top/left end). Missing means the middle. */
+  /** Where along a pinned side (0â€“1 from its top/left end). Missing means the middle. */
   sourceOffset?: number;
   targetOffset?: number;
   label?: string;
@@ -153,6 +153,35 @@ export function nodeRect(node: BoxNode): Rect {
 }
 
 /**
+ * Lookups derived from the node / edge arrays, built once per array and shared
+ * by every caller. The store replaces an array whenever anything in it
+ * changes, so caching on the array itself can never go stale. Components use
+ * these in selectors so each one does O(1) work per store update, not a scan.
+ */
+function cachedBy<K extends object, V>(build: (key: K) => V): (key: K) => V {
+  const cache = new WeakMap<K, V>();
+  return (key) => {
+    let value = cache.get(key);
+    if (value === undefined) cache.set(key, (value = build(key)));
+    return value;
+  };
+}
+
+/** Nodes by id. */
+export const nodeIndex = cachedBy((nodes: BoxNode[]) => new Map(nodes.map((n) => [n.id, n])));
+
+/** For each node, the points arrows are pinned to on it, as `side@offset` (offset blank for the middle). */
+export const pinnedPortsIndex = cachedBy((edges: FlowEdge[]) => {
+  const index = new Map<string, string[]>();
+  const add = (id: string, key: string) => (index.get(id) ?? index.set(id, []).get(id)!).push(key);
+  for (const e of edges) {
+    if (e.data?.sourceSide) add(e.source, `${e.data.sourceSide}@${e.data.sourceOffset ?? ''}`);
+    if (e.data?.targetSide) add(e.target, `${e.data.targetSide}@${e.data.targetOffset ?? ''}`);
+  }
+  return index;
+});
+
+/**
  * Which side an automatic end should use when the other end is pinned: the one
  * giving the cleanest route (shortest, fewest bends).
  */
@@ -193,20 +222,50 @@ export function anchorSides(edge: FlowEdge, sourceRect: Rect, targetRect: Rect):
   return facing;
 }
 
+const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+interface Anchors {
+  sourceRect: Rect;
+  targetRect: Rect;
+  sourceHandle: string;
+  targetHandle: string;
+}
+
+/**
+ * The last anchors worked out for each edge, and the boxes they were worked
+ * out for. Choosing a side can mean routing the arrow several ways, so it's
+ * only redone when the edge itself (a new object) or one of its boxes changes.
+ */
+const anchorCache = new WeakMap<FlowEdge, Anchors>();
+
+function anchorsFor(edge: FlowEdge, sourceRect: Rect, targetRect: Rect): Anchors {
+  const cached = anchorCache.get(edge);
+  if (cached && sameRect(cached.sourceRect, sourceRect) && sameRect(cached.targetRect, targetRect)) return cached;
+  const sides = anchorSides(edge, sourceRect, targetRect);
+  const anchors = {
+    sourceRect,
+    targetRect,
+    sourceHandle: handleId('s', sides.source, edge.data?.sourceSide ? edge.data.sourceOffset : undefined),
+    targetHandle: handleId('t', sides.target, edge.data?.targetSide ? edge.data.targetOffset : undefined),
+  };
+  anchorCache.set(edge, anchors);
+  return anchors;
+}
+
 /** Points every edge's handles at the sides chosen by anchorSides (and, for pinned ends, the exact port). */
 function withAnchors(edges: FlowEdge[], nodes: BoxNode[]): FlowEdge[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const byId = nodeIndex(nodes);
   let changed = false;
   const next = edges.map((edge) => {
     const source = byId.get(edge.source);
     const target = byId.get(edge.target);
     if (!source || !target) return edge;
-    const sides = anchorSides(edge, nodeRect(source), nodeRect(target));
-    const sourceHandle = handleId('s', sides.source, edge.data?.sourceSide ? edge.data.sourceOffset : undefined);
-    const targetHandle = handleId('t', sides.target, edge.data?.targetSide ? edge.data.targetOffset : undefined);
-    if (edge.sourceHandle === sourceHandle && edge.targetHandle === targetHandle) return edge;
+    const anchors = anchorsFor(edge, nodeRect(source), nodeRect(target));
+    if (edge.sourceHandle === anchors.sourceHandle && edge.targetHandle === anchors.targetHandle) return edge;
     changed = true;
-    return { ...edge, sourceHandle, targetHandle };
+    const updated = { ...edge, sourceHandle: anchors.sourceHandle, targetHandle: anchors.targetHandle };
+    anchorCache.set(updated, anchors); // only the handles changed, so the anchors still hold
+    return updated;
   });
   return changed ? next : edges;
 }

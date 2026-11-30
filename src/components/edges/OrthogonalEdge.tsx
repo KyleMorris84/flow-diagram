@@ -4,7 +4,7 @@ import { axisDirection, nearestFraction, pointAlong, roundedPath, routeOrthogona
 import { snapLabel } from '../../geometry/labelSnap';
 import type { Point, Rect, Side } from '../../geometry/types';
 import { useShallow } from 'zustand/react/shallow';
-import { nodeRect, useDiagram, type FlowEdge } from '../../store/diagramStore';
+import { nodeIndex, nodeRect, useDiagram, type FlowEdge } from '../../store/diagramStore';
 import InlineEditor from '../InlineEditor';
 
 /**
@@ -50,7 +50,7 @@ function inward(x: number, y: number, side: Position, d: number): Point {
 function useNodeRect(id: string): Rect | null {
   const [x, y, width, height] = useDiagram(
     useShallow((s) => {
-      const node = s.nodes.find((n) => n.id === id);
+      const node = nodeIndex(s.nodes).get(id);
       if (!node) return [NaN, NaN, NaN, NaN];
       const r = nodeRect(node);
       return [r.x, r.y, r.width, r.height];

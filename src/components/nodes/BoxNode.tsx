@@ -1,11 +1,14 @@
-import { Handle, NodeResizer, Position, useConnection, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { Handle, NodeResizer, Position, useConnection, type NodeProps } from '@xyflow/react';
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { handleId, normalizeOffset, portOffsets, portPoint } from '../../geometry/ports';
 import { SHAPES, shapeLayout, shapeOutline, type ShapeType } from '../../geometry/shapes';
 import { SIDES, type Side } from '../../geometry/types';
-import { useDiagram, type BoxNode as BoxNodeType } from '../../store/diagramStore';
+import { useBatchedNodeInternals } from '../../hooks/useBatchedNodeInternals';
+import { pinnedPortsIndex, useDiagram, type BoxNode as BoxNodeType } from '../../store/diagramStore';
 import InlineEditor from '../InlineEditor';
+
+const NO_PINS: string[] = [];
 
 const POSITION: Record<Side, Position> = {
   top: Position.Top,
@@ -92,18 +95,9 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   const beginAction = useDiagram((s) => s.beginAction);
   const endAction = useDiagram((s) => s.endAction);
   // Pinned arrow ends on this box, as `side@offset`.
-  const pinned = useDiagram(
-    useShallow((s) =>
-      s.edges.flatMap((e) => {
-        const keys: string[] = [];
-        if (e.source === id && e.data?.sourceSide) keys.push(`${e.data.sourceSide}@${e.data.sourceOffset ?? ''}`);
-        if (e.target === id && e.data?.targetSide) keys.push(`${e.data.targetSide}@${e.data.targetOffset ?? ''}`);
-        return keys;
-      }),
-    ),
-  );
+  const pinned = useDiagram(useShallow((s) => pinnedPortsIndex(s.edges).get(id) ?? NO_PINS));
   const isDropTarget = useConnection((c) => c.inProgress && c.fromNode.id !== id);
-  const updateNodeInternals = useUpdateNodeInternals();
+  const updateNodeInternals = useBatchedNodeInternals();
 
   const shape = data.shape ?? 'process';
   const spec = SHAPES[shape];

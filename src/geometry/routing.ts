@@ -98,72 +98,125 @@ function search(source: RouteEnd, target: RouteEnd, margin: number): Route | nul
 
   const xList = [...xs].sort((a, b) => a - b);
   const yList = [...ys].sort((a, b) => a - b);
-  const key = (x: number, y: number) => `${x},${y}`;
-  const points = new Map<string, Point>();
-  for (const x of xList) for (const y of yList) if (!obstacles.some((o) => inside({ x, y }, o))) points.set(key(x, y), { x, y });
-
-  // Neighbours along grid lines, skipping blocked segments.
-  const neighbours = new Map<string, { key: string; dir: Dir; length: number }[]>();
-  const link = (a: Point, b: Point, dir: Dir) => {
-    if (obstacles.some((o) => segmentHitsRect(a, b, o))) return;
-    const length = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-    const ka = key(a.x, a.y);
-    const kb = key(b.x, b.y);
-    (neighbours.get(ka) ?? neighbours.set(ka, []).get(ka)!).push({ key: kb, dir, length });
-    (neighbours.get(kb) ?? neighbours.set(kb, []).get(kb)!).push({ key: ka, dir: opposite(dir), length });
-  };
-  for (const y of yList) {
-    const row = xList.map((x) => points.get(key(x, y))).filter((p): p is Point => !!p);
-    for (let i = 0; i < row.length - 1; i++) link(row[i], row[i + 1], 1);
-  }
-  for (const x of xList) {
-    const col = yList.map((y) => points.get(key(x, y))).filter((p): p is Point => !!p);
-    for (let i = 0; i < col.length - 1; i++) link(col[i], col[i + 1], 2);
-  }
+  const grid = buildGrid(xList, yList, obstacles);
 
   const centre = { x: (s1.x + t1.x) / 2, y: (s1.y + t1.y) / 2 };
-  const bendCost = (at: Point) => BEND_COST + CENTRE_PULL * (Math.abs(at.x - centre.x) + Math.abs(at.y - centre.y));
+  const bendCost = (p: number) =>
+    BEND_COST + CENTRE_PULL * (Math.abs(grid.x(p) - centre.x) + Math.abs(grid.y(p) - centre.y));
   const startDir = SIDE_DIR[source.side];
   const arriveDir = opposite(SIDE_DIR[target.side]); // the last leg points into the target
-  const startKey = key(s1.x, s1.y);
-  const goalKey = key(t1.x, t1.y);
+  const start = grid.index(xList.indexOf(s1.x), yList.indexOf(s1.y));
+  const goal = grid.index(xList.indexOf(t1.x), yList.indexOf(t1.y));
 
-  // Dijkstra over (point, heading). The grid is tiny, so a linear scan for the minimum is fine.
-  // `done` states have paid for the final turn into the target; the first one popped is the best route.
-  type State = { key: string; dir: Dir; cost: number; prev: State | null; done?: boolean };
-  const best = new Map<string, number>();
-  const open: State[] = [{ key: startKey, dir: startDir, cost: 0, prev: null }];
-  while (open.length) {
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if (open[i].cost < open[bi].cost) bi = i;
-    const cur = open.splice(bi, 1)[0];
-
+  // Dijkstra over (point, heading). `done` states have paid for the final turn into the
+  // target; the first one popped is the best route. Ties go to the earliest-queued state.
+  type State = { point: number; dir: Dir; cost: number; prev: State | null; done: boolean };
+  const best = new Float64Array(grid.size * 4).fill(Infinity);
+  const open = new MinQueue<State>();
+  open.push({ point: start, dir: startDir, cost: 0, prev: null, done: false }, 0);
+  for (let cur = open.pop(); cur; cur = open.pop()) {
     if (cur.done) {
       const path: Point[] = [];
-      for (let s: State | null = cur.prev; s; s = s.prev) path.unshift(points.get(s.key)!);
+      for (let s: State | null = cur.prev; s; s = s.prev) path.unshift({ x: grid.x(s.point), y: grid.y(s.point) });
       return { points: simplify([source.point, ...path, target.point]), cost: cur.cost + margin * 2 };
     }
+    if (best[cur.point * 4 + cur.dir] < cur.cost) continue;
 
-    const stateKey = `${cur.key}|${cur.dir}`;
-    if ((best.get(stateKey) ?? Infinity) < cur.cost) continue;
-
-    if (cur.key === goalKey && cur.dir !== opposite(arriveDir)) {
-      const turn = cur.dir === arriveDir ? 0 : bendCost(points.get(goalKey)!);
-      open.push({ key: goalKey, dir: arriveDir, cost: cur.cost + turn, prev: cur, done: true });
+    if (cur.point === goal && cur.dir !== opposite(arriveDir)) {
+      const cost = cur.cost + (cur.dir === arriveDir ? 0 : bendCost(goal));
+      open.push({ point: goal, dir: arriveDir, cost, prev: cur, done: true }, cost);
     }
 
-    for (const n of neighbours.get(cur.key) ?? []) {
-      if (n.dir === opposite(cur.dir)) continue; // no U-turns on the spot
-      const at = points.get(cur.key)!;
-      const cost = cur.cost + n.length + (n.dir === cur.dir ? 0 : bendCost(at));
-      const nk = `${n.key}|${n.dir}`;
-      if (cost < (best.get(nk) ?? Infinity)) {
-        best.set(nk, cost);
-        open.push({ key: n.key, dir: n.dir, cost, prev: cur });
+    for (const dir of NEIGHBOUR_ORDER) {
+      if (dir === opposite(cur.dir)) continue; // no U-turns on the spot
+      const next = grid.neighbour[cur.point * 4 + dir];
+      if (next < 0) continue;
+      const cost = cur.cost + grid.distance(cur.point, next) + (dir === cur.dir ? 0 : bendCost(cur.point));
+      if (cost < best[next * 4 + dir]) {
+        best[next * 4 + dir] = cost;
+        open.push({ point: next, dir, cost, prev: cur, done: false }, cost);
       }
     }
   }
   return null;
+}
+
+/** The order neighbours are tried in, which decides between equally good routes. */
+const NEIGHBOUR_ORDER: Dir[] = [3, 1, 0, 2];
+
+/**
+ * The routing grid: points where the x and y lines cross, minus those inside
+ * an obstacle. Each point links to the next free point in each direction,
+ * unless an obstacle lies between them. Points are numbered `xi * ny + yi`.
+ */
+function buildGrid(xList: number[], yList: number[], obstacles: Rect[]) {
+  const nx = xList.length;
+  const ny = yList.length;
+  const size = nx * ny;
+  const index = (xi: number, yi: number) => xi * ny + yi;
+  const x = (p: number) => xList[Math.floor(p / ny)];
+  const y = (p: number) => yList[p % ny];
+  const free = new Uint8Array(size);
+  for (let p = 0; p < size; p++) free[p] = obstacles.some((o) => inside({ x: x(p), y: y(p) }, o)) ? 0 : 1;
+
+  // neighbour[p * 4 + dir]: the linked point in that direction, or -1.
+  const neighbour = new Int32Array(size * 4).fill(-1);
+  const link = (a: number, b: number, dir: Dir) => {
+    if (obstacles.some((o) => segmentHitsRect({ x: x(a), y: y(a) }, { x: x(b), y: y(b) }, o))) return;
+    neighbour[a * 4 + dir] = b;
+    neighbour[b * 4 + opposite(dir)] = a;
+  };
+  const linkLine = (points: number[], dir: Dir) => {
+    const open = points.filter((p) => free[p]);
+    for (let i = 0; i < open.length - 1; i++) link(open[i], open[i + 1], dir);
+  };
+  for (let yi = 0; yi < ny; yi++) linkLine(xList.map((_, xi) => index(xi, yi)), 1);
+  for (let xi = 0; xi < nx; xi++) linkLine(yList.map((_, yi) => index(xi, yi)), 2);
+
+  const distance = (a: number, b: number) => Math.abs(x(a) - x(b)) + Math.abs(y(a) - y(b));
+  return { size, index, x, y, neighbour, distance };
+}
+
+/** A binary-heap priority queue; equal priorities come out in the order they went in. */
+class MinQueue<T> {
+  private items: { value: T; priority: number; seq: number }[] = [];
+  private seq = 0;
+
+  push(value: T, priority: number) {
+    const items = this.items;
+    items.push({ value, priority, seq: this.seq++ });
+    for (let i = items.length - 1; i > 0; ) {
+      const parent = (i - 1) >> 1;
+      if (!this.before(items[i], items[parent])) break;
+      [items[i], items[parent]] = [items[parent], items[i]];
+      i = parent;
+    }
+  }
+
+  pop(): T | undefined {
+    const items = this.items;
+    if (items.length === 0) return undefined;
+    const top = items[0];
+    const last = items.pop()!;
+    if (items.length > 0) {
+      items[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < items.length && this.before(items[l], items[m])) m = l;
+        if (r < items.length && this.before(items[r], items[m])) m = r;
+        if (m === i) break;
+        [items[i], items[m]] = [items[m], items[i]];
+        i = m;
+      }
+    }
+    return top.value;
+  }
+
+  private before(a: { priority: number; seq: number }, b: { priority: number; seq: number }) {
+    return a.priority < b.priority || (a.priority === b.priority && a.seq < b.seq);
+  }
 }
 
 /** Last resort when shapes overlap: a simple elbow that ignores the shapes. */

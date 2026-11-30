@@ -29,6 +29,26 @@ import { SHAPE_DRAG_TYPE } from './Toolbar';
 const nodeTypes = { box: BoxNode };
 const edgeTypes = { orthogonal: OrthogonalEdge };
 
+/*
+ * Everything passed to <ReactFlow> is defined once, out here or with useCallback.
+ * Canvas re-renders on every drag frame, and React Flow treats a prop with a new
+ * identity as a change: it updates its internal store (re-checking every node and
+ * arrow) or re-binds listeners. Inline objects, arrays and arrow functions would
+ * do that on every frame.
+ */
+const CONNECTION_LINE_STYLE = { strokeWidth: 1.5, strokeDasharray: '5 4' };
+const PAN_BUTTONS = [1, 2];
+const MULTI_SELECT_KEYS = ['Shift', 'Control', 'Meta'];
+const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1 };
+const CONTROLS_FIT_VIEW_OPTIONS = { ...FIT_VIEW_OPTIONS, duration: 300 };
+
+const onEdgeDoubleClick = (e: ReactMouseEvent, edge: FlowEdge) => {
+  e.stopPropagation();
+  useDiagram.getState().startEditingLabel(edge.id);
+};
+const onNodeMouseEnter = (_: ReactMouseEvent, node: BoxNodeType) => quickAddHover.enter(node.id);
+const onMove = (_: unknown, viewport: { zoom: number }) => useDiagram.getState().setZoom(viewport.zoom);
+
 /** Movement (px) beyond which a right-button press counts as a pan, not a click. */
 const RIGHT_DRAG_THRESHOLD = 4;
 
@@ -69,6 +89,22 @@ function nodeIdAt({ clientX, clientY }: PointerLike, exclude?: string): string |
 
 const isValidConnection: IsValidConnection<FlowEdge> = (c) => c.source !== c.target;
 
+/**
+ * Marks pinned ends so the selected arrow's end handles can show which ends are
+ * locked. Cached per edge, so an unchanged edge keeps the same object and
+ * React Flow doesn't re-render it.
+ */
+const pinClassCache = new WeakMap<FlowEdge, FlowEdge>();
+function withPinClasses(edge: FlowEdge): FlowEdge {
+  if (!edge.data?.sourceSide && !edge.data?.targetSide) return edge;
+  let display = pinClassCache.get(edge);
+  if (!display) {
+    const className = [edge.data.sourceSide && 'pinned-source', edge.data.targetSide && 'pinned-target'].filter(Boolean).join(' ');
+    pinClassCache.set(edge, (display = { ...edge, className }));
+  }
+  return display;
+}
+
 function blurEditor() {
   const { editingId, editingEdgeId } = useDiagram.getState();
   if ((editingId || editingEdgeId) && document.activeElement instanceof HTMLElement) {
@@ -90,15 +126,7 @@ export default function Canvas() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const rightDownAt = useRef<PointerLike | null>(null);
   const [hadNodesOnLoad] = useState(() => nodes.length > 0);
-  // Mark pinned ends so the selected arrow's end handles can show which ends are locked.
-  const displayEdges = useMemo(
-    () =>
-      edges.map((e) => {
-        const className = [e.data?.sourceSide && 'pinned-source', e.data?.targetSide && 'pinned-target'].filter(Boolean).join(' ');
-        return className ? { ...e, className } : e;
-      }),
-    [edges],
-  );
+  const displayEdges = useMemo(() => edges.map(withPinClasses), [edges]);
 
   useKeyboardShortcuts();
 
@@ -307,31 +335,28 @@ export default function Canvas() {
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
         onSelectionContextMenu={onSelectionContextMenu}
-        onEdgeDoubleClick={(e, edge) => {
-          e.stopPropagation();
-          useDiagram.getState().startEditingLabel(edge.id);
-        }}
-        onNodeMouseEnter={(_, node) => quickAddHover.enter(node.id)}
+        onEdgeDoubleClick={onEdgeDoubleClick}
+        onNodeMouseEnter={onNodeMouseEnter}
         onNodeMouseLeave={quickAddHover.leave}
-        onMove={(_, viewport) => useDiagram.getState().setZoom(viewport.zoom)}
+        onMove={onMove}
         connectionMode={ConnectionMode.Loose}
         connectionLineType={ConnectionLineType.SmoothStep}
-        connectionLineStyle={{ strokeWidth: 1.5, strokeDasharray: '5 4' }}
+        connectionLineStyle={CONNECTION_LINE_STYLE}
         connectionRadius={12}
         edgesReconnectable
         reconnectRadius={14}
-        panOnDrag={[1, 2]}
+        panOnDrag={PAN_BUTTONS}
         selectionOnDrag
         panOnScroll={false}
         zoomOnScroll
         zoomOnPinch
         zoomOnDoubleClick={false}
         deleteKeyCode={null}
-        multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
+        multiSelectionKeyCode={MULTI_SELECT_KEYS}
         minZoom={0.1}
         maxZoom={4}
         fitView={hadNodesOnLoad}
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        fitViewOptions={FIT_VIEW_OPTIONS}
         colorMode="system"
         attributionPosition="top-right"
       >
@@ -341,7 +366,7 @@ export default function Canvas() {
         </ViewportPortal>
         {/* GRID_GAP / GRID_DOT_RADIUS in exportImage.ts match this. */}
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} />
-        <Controls position="bottom-left" showInteractive={false} fitViewOptions={{ padding: 0.2, maxZoom: 1, duration: 300 }} />
+        <Controls position="bottom-left" showInteractive={false} fitViewOptions={CONTROLS_FIT_VIEW_OPTIONS} />
         <AlignmentGuides />
         <QuickAddOverlay />
         <ZoomCssVariables />

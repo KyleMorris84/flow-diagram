@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "perf": "playwright test -c perf/playwright.config.ts"
   },
   "dependencies": {
     "@xyflow/react": "^12.12.1",
