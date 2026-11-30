@@ -136,22 +136,5 @@ export function shapeOutline(shape: ShapeType, w: number, h: number): { body: st
   }
 }
 
-/**
- * How far each connection point sits inside the bounding box, for shapes
- * whose outline doesn't touch the middle of every side.
- */
-export function handleInsets(shape: ShapeType, w: number, h: number): Partial<Record<Side, number>> {
-  switch (shape) {
-    case 'io': {
-      const s = Math.min(IO_SKEW, w / 4);
-      return { left: s / 2, right: s / 2 };
-    }
-    case 'document':
-      return { bottom: Math.min(DOCUMENT_WAVE, h / 8) };
-    default:
-      return {};
-  }
-}
-
 /** The shape a "+" button creates by default, whatever it's next to (its menu offers the others). */
 export const QUICK_CREATE_SHAPE: ShapeType = 'process';
