@@ -1,6 +1,8 @@
 import { BaseEdge, EdgeLabelRenderer, Position, useStoreApi, type EdgeProps } from '@xyflow/react';
 import { memo, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import { axisDirection, labelAnchor, roundedPath, routeOrthogonal } from '../../geometry/routing';
+import { axisDirection, nearestFraction, pointAlong, roundedPath, routeOrthogonal } from '../../geometry/routing';
+import type { Axis } from '../../geometry/axis';
+import { snapRect } from '../../geometry/snap';
 import type { Point, Rect, Side } from '../../geometry/types';
 import { useShallow } from 'zustand/react/shallow';
 import { nodeRect, useDiagram, type FlowEdge } from '../../store/diagramStore';
@@ -123,7 +125,6 @@ function OrthogonalEdge({
   const trimmed = shortenEnd(doubleHeaded ? shortenStart(route, ARROW_OVERLAP) : route, ARROW_OVERLAP);
   const path = roundedPath(trimmed, 10);
   const marker = selected ? 'url(#flow-arrow-selected)' : 'url(#flow-arrow)';
-  const anchor = labelAnchor(route);
 
   return (
     <>
@@ -136,39 +137,122 @@ function OrthogonalEdge({
         markerStart={doubleHeaded ? marker : undefined}
         interactionWidth={18}
       />
-      <EdgeLabel id={id} anchor={anchor} label={data?.label} offset={data?.labelOffset} selected={!!selected} />
+      <EdgeLabel
+        id={id}
+        route={route}
+        label={data?.label}
+        t={data?.labelT}
+        offset={data?.labelOffset}
+        selected={!!selected}
+      />
     </>
   );
 }
 
+/** Screen pixels within which a dragged label snaps (the same as shapes). */
+const SNAP_SCREEN_PX = 6;
+
+interface LabelDrag {
+  x: number;
+  y: number;
+  /** The label's centre when the drag started, in canvas coordinates. */
+  from: Point;
+  size: { width: number; height: number };
+  /** Shapes and other labels to line up with. */
+  others: Rect[];
+  moved: boolean;
+}
+
+/** Boxes of every other arrow label, in canvas coordinates. */
+function labelRects(store: ReturnType<typeof useStoreApi>, exceptId: string): Rect[] {
+  const { domNode, transform } = store.getState();
+  const origin = domNode?.getBoundingClientRect();
+  if (!domNode || !origin) return [];
+  const [tx, ty, zoom] = transform;
+  return [...domNode.querySelectorAll<HTMLElement>('.edge-label')]
+    .filter((el) => el.dataset.edgeId !== exceptId)
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: (r.left - origin.left - tx) / zoom, y: (r.top - origin.top - ty) / zoom, width: r.width / zoom, height: r.height / zoom };
+    });
+}
+
+/**
+ * Snapping for a dragged label: first onto its own line (centred on it), then
+ * into line with shapes and other labels, with the usual guides and spacing markers.
+ */
+function snapLabel(centre: Point, size: { width: number; height: number }, route: Point[], others: Rect[], threshold: number) {
+  let dx = 0;
+  let dy = 0;
+  const axes: Axis[] = ['x', 'y'];
+  const near = pointAlong(route, nearestFraction(route, centre));
+  if (near.orientation === 'horizontal' && Math.abs(centre.y - near.y) <= threshold) {
+    dy = near.y - centre.y;
+    axes.splice(axes.indexOf('y'), 1);
+  } else if (near.orientation === 'vertical' && Math.abs(centre.x - near.x) <= threshold) {
+    dx = near.x - centre.x;
+    axes.splice(axes.indexOf('x'), 1);
+  }
+  const rect = { x: centre.x + dx - size.width / 2, y: centre.y + dy - size.height / 2, ...size };
+  const snap = snapRect(rect, others, threshold, axes);
+  return { ...snap, dx: dx + snap.dx, dy: dy + snap.dy };
+}
+
 interface EdgeLabelProps {
   id: string;
-  anchor: ReturnType<typeof labelAnchor>;
+  /** The arrow's full route (corners only). */
+  route: Point[];
   label?: string;
+  /** Set once dragged: how far along the arrow the label hangs (0–1). */
+  t?: number;
   offset?: Point;
   selected: boolean;
 }
 
 /**
- * An arrow's text. Sits above horizontal lines and to the right of vertical
- * ones; drag it to move it (remembered as an offset, so it follows the arrow).
+ * An arrow's text. By default it sits halfway along the arrow: above a
+ * horizontal line, to the right of a vertical one. Dragged, it remembers how
+ * far along the arrow it is (as a fraction of the length) and its offset from
+ * there, so it slides along with the line and keeps its place as it stretches.
  */
-function EdgeLabel({ id, anchor, label, offset, selected }: EdgeLabelProps) {
+function EdgeLabel({ id, route, label, t, offset, selected }: EdgeLabelProps) {
   const editing = useDiagram((s) => s.editingEdgeId === id);
   const store = useStoreApi();
-  const drag = useRef<{ x: number; y: number; from: Point; moved: boolean } | null>(null);
+  const drag = useRef<LabelDrag | null>(null);
   if (!label && !editing) return null;
 
-  const horizontal = anchor.orientation === 'horizontal';
-  const x = anchor.x + (offset?.x ?? 0) + (horizontal ? 0 : LABEL_GAP);
-  const y = anchor.y + (offset?.y ?? 0) - (horizontal ? LABEL_GAP : 0);
-  const transform = `translate(${x}px, ${y}px) ${horizontal ? 'translate(-50%, -100%)' : 'translate(0, -50%)'}`;
+  let transform: string;
+  let centreOf: (el: HTMLElement) => Point;
+  if (t !== undefined) {
+    // Dragged: centred on its spot.
+    const at = pointAlong(route, t);
+    const centre = { x: at.x + (offset?.x ?? 0), y: at.y + (offset?.y ?? 0) };
+    transform = `translate(${centre.x}px, ${centre.y}px) translate(-50%, -50%)`;
+    centreOf = () => centre;
+  } else {
+    // Default (or an older diagram's offset from the default spot).
+    const anchor = pointAlong(route, 0.5);
+    const horizontal = anchor.orientation === 'horizontal';
+    const x = anchor.x + (offset?.x ?? 0) + (horizontal ? 0 : LABEL_GAP);
+    const y = anchor.y + (offset?.y ?? 0) - (horizontal ? LABEL_GAP : 0);
+    transform = `translate(${x}px, ${y}px) ${horizontal ? 'translate(-50%, -100%)' : 'translate(0, -50%)'}`;
+    centreOf = (el) => (horizontal ? { x, y: y - el.offsetHeight / 2 } : { x: x + el.offsetWidth / 2, y });
+  }
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (editing || e.button !== 0) return;
     e.stopPropagation();
     useDiagram.getState().selectEdgeOnly(id);
-    drag.current = { x: e.clientX, y: e.clientY, from: offset ?? { x: 0, y: 0 }, moved: false };
+    const el = e.currentTarget;
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      from: centreOf(el),
+      size: { width: el.offsetWidth, height: el.offsetHeight },
+      // Nothing else moves during the drag, so the snap targets are measured once.
+      others: [...useDiagram.getState().nodes.map(nodeRect), ...labelRects(store, id)],
+      moved: false,
+    };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -183,11 +267,26 @@ function EdgeLabel({ id, anchor, label, offset, selected }: EdgeLabelProps) {
       d.moved = true;
       useDiagram.getState().beginAction(); // one undo step per drag
     }
-    useDiagram.getState().setLabelOffset(id, { x: Math.round(d.from.x + dx), y: Math.round(d.from.y + dy) });
+    const centre = { x: d.from.x + dx, y: d.from.y + dy };
+    const { snapDisabled } = useDiagram.getState();
+    const snap = snapDisabled ? null : snapLabel(centre, d.size, route, d.others, SNAP_SCREEN_PX / zoom);
+    if (snap) {
+      centre.x += snap.dx;
+      centre.y += snap.dy;
+    }
+    useDiagram.setState({ guides: snap?.guides ?? [], spacings: snap?.spacings ?? [] });
+    // Hang the label off the nearest point on the arrow, keeping its centre where it was put.
+    const nextT = Math.round(nearestFraction(route, centre) * 10000) / 10000;
+    const at = pointAlong(route, nextT);
+    const round = (v: number) => Math.round(v * 100) / 100;
+    useDiagram.getState().setLabelPosition(id, nextT, { x: round(centre.x - at.x), y: round(centre.y - at.y) });
   };
 
   const onPointerUp = () => {
-    if (drag.current?.moved) useDiagram.getState().endAction();
+    if (drag.current?.moved) {
+      useDiagram.getState().clearGuides();
+      useDiagram.getState().endAction();
+    }
     drag.current = null;
   };
 

@@ -37,7 +37,12 @@ export type EdgeData = {
   sourceSide?: Side;
   targetSide?: Side;
   label?: string;
-  /** How far the user dragged the label from its default spot. */
+  /**
+   * Where the user dragged the label: `labelT` is how far along the arrow it
+   * hangs (0–1, by length), and `labelOffset` is from that point to the
+   * label's centre. Older diagrams have only an offset, from the default spot.
+   */
+  labelT?: number;
   labelOffset?: Point;
   /** Arrowheads at both ends. */
   doubleHeaded?: boolean;
@@ -98,7 +103,8 @@ interface DiagramState extends Snapshot {
   startEditingLabel: (edgeId: string, replaceWith?: string) => void;
   stopEditingLabel: () => void;
   setEdgeLabel: (edgeId: string, text: string) => void;
-  setLabelOffset: (edgeId: string, offset: Point) => void;
+  /** Places a dragged label `t` of the way along its arrow, its centre `offset` from there. */
+  setLabelPosition: (edgeId: string, t: number, offset: Point) => void;
   selectEdgeOnly: (edgeId: string) => void;
   setText: (id: string, text: string) => void;
   /** Changes the shape of every selected node, keeping text, size and arrows. */
@@ -514,7 +520,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (edge && !edge.data?.label?.trim()) {
         set({
           edges: get().edges.map((e) =>
-            e.id === editingEdgeId ? withEdgeData(e, { ...e.data, label: undefined, labelOffset: undefined }) : e,
+            e.id === editingEdgeId ? withEdgeData(e, { ...e.data, label: undefined, labelT: undefined, labelOffset: undefined }) : e,
           ),
         });
       }
@@ -525,8 +531,8 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     setEdgeLabel: (edgeId, label) =>
       set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, label } } : e)) }),
 
-    setLabelOffset: (edgeId, labelOffset) =>
-      set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, labelOffset } } : e)) }),
+    setLabelPosition: (edgeId, labelT, labelOffset) =>
+      set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, labelT, labelOffset } } : e)) }),
 
     selectEdgeOnly: (edgeId) =>
       set({

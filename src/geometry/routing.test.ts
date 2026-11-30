@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { labelAnchor, roundedPath, routeOrthogonal, sidePoint, simplify, type RouteEnd } from './routing';
+import { nearestFraction, pointAlong, roundedPath, routeOrthogonal, sidePoint, simplify, type RouteEnd } from './routing';
 import type { Point, Rect, Side } from './types';
 
 const box = (x: number, y: number, width = 120, height = 48): Rect => ({ x, y, width, height });
@@ -129,25 +129,61 @@ describe('roundedPath', () => {
   });
 });
 
-describe('labelAnchor', () => {
-  it('sits on the middle of the longest segment, above horizontal ones', () => {
-    const anchor = labelAnchor([
-      { x: 0, y: 0 },
-      { x: 20, y: 0 },
-      { x: 20, y: 100 },
-      { x: 200, y: 100 },
-    ]);
-    expect(anchor).toEqual({ x: 110, y: 100, orientation: 'horizontal' });
+describe('pointAlong', () => {
+  // Total length 20 + 100 + 180 = 300.
+  const route = [
+    { x: 0, y: 0 },
+    { x: 20, y: 0 },
+    { x: 20, y: 100 },
+    { x: 200, y: 100 },
+  ];
+
+  it('measures by length along the whole route', () => {
+    // The first segment is a short stub, so it reads as part of the vertical one after it.
+    expect(pointAlong(route, 0)).toEqual({ x: 0, y: 0, orientation: 'vertical' });
+    expect(pointAlong(route, 0.5)).toEqual({ x: 50, y: 100, orientation: 'horizontal' });
+    expect(pointAlong(route, 0.2)).toEqual({ x: 20, y: 40, orientation: 'vertical' });
+    expect(pointAlong(route, 1)).toEqual({ x: 200, y: 100, orientation: 'horizontal' });
   });
 
-  it('uses vertical segments when they are clearly longest', () => {
-    const anchor = labelAnchor([
-      { x: 0, y: 0 },
-      { x: 0, y: 300 },
-      { x: 30, y: 300 },
-    ]);
-    expect(anchor.orientation).toBe('vertical');
-    expect(anchor.y).toBe(150);
+  it('moves smoothly as the route changes, instead of jumping between segments', () => {
+    // The middle segment grows longer than the last: the label point barely moves.
+    const before = pointAlong([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 99 }, { x: 200, y: 99 }], 0.5);
+    const after = pointAlong([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 101 }, { x: 200, y: 101 }], 0.5);
+    expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(2);
+  });
+
+  it('treats a small jog as part of the line around it, so labels stay above a nearly straight arrow', () => {
+    const jog = [{ x: 0, y: 0 }, { x: 99, y: 0 }, { x: 99, y: 5 }, { x: 200, y: 5 }];
+    expect(pointAlong(jog, 0.5).orientation).toBe('horizontal');
+  });
+
+  it('keeps its proportional place when the line stretches', () => {
+    const short = pointAlong([{ x: 0, y: 0 }, { x: 100, y: 0 }], 0.25);
+    const long = pointAlong([{ x: 0, y: 0 }, { x: 400, y: 0 }], 0.25);
+    expect(short.x).toBe(25);
+    expect(long.x).toBe(100);
+  });
+});
+
+describe('nearestFraction', () => {
+  const route = [
+    { x: 0, y: 0 },
+    { x: 20, y: 0 },
+    { x: 20, y: 100 },
+    { x: 200, y: 100 },
+  ];
+
+  it('finds the closest point on the route, as a fraction of its length', () => {
+    expect(nearestFraction(route, { x: 50, y: 80 })).toBeCloseTo(0.5);
+    expect(nearestFraction(route, { x: 60, y: 40 })).toBeCloseTo(0.2);
+    expect(nearestFraction(route, { x: -50, y: -50 })).toBe(0);
+  });
+
+  it('round-trips with pointAlong', () => {
+    for (const t of [0.1, 0.35, 0.8]) {
+      expect(nearestFraction(route, pointAlong(route, t))).toBeCloseTo(t);
+    }
   });
 });
 

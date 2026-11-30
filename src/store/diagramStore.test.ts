@@ -212,7 +212,7 @@ describe('arrow labels', () => {
     expect(s().edges[0].data?.label).toBe('Yes');
     expect(s().past.length).toBe(before + 1);
 
-    s().setLabelOffset(edgeId, { x: 10, y: -20 });
+    s().setLabelPosition(edgeId, 0.3, { x: 10, y: -20 });
     s().startEditingLabel(edgeId);
     s().setEdgeLabel(edgeId, '   ');
     s().stopEditingLabel();

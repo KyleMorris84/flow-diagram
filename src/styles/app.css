@@ -506,14 +506,22 @@ body {
   cursor: grabbing;
 }
 
-.edge-label.is-selected {
-  color: var(--accent);
+/*
+ * Selected or being typed in: the same thin frame as a selected shape, so the
+ * label looks the same either way (the caret shows you're typing), just as shapes do.
+ */
+.edge-label.is-selected::after,
+.edge-label.is-editing::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--frame-gap) + var(--selection-stroke)) * var(--ctrl-scale));
+  border: calc(var(--selection-stroke) * var(--ctrl-scale)) solid var(--accent);
+  border-radius: calc(4px * var(--ctrl-scale));
+  pointer-events: none;
 }
 
-/* Shows you're typing here: a solid 1.25px ring on screen at any zoom, a touch lighter than a selection. */
 .edge-label.is-editing {
   cursor: text;
-  box-shadow: 0 0 0 calc(1.25px * var(--ctrl-scale)) var(--accent);
 }
 
 .edge-label-text {

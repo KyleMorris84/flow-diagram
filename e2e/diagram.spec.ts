@@ -508,25 +508,128 @@ test.describe('arrow labels', () => {
     expect(label.y + label.height).toBeGreaterThan(lineY - 15);
   });
 
-  test('labels can be dragged, and keep their offset when shapes move', async ({ page }) => {
-    const { b, edgeId } = await connectedPair(page);
+  test('labels can be dragged, and keep their place along the arrow when shapes move', async ({ page }) => {
+    const { a, b, edgeId } = await connectedPair(page);
     await page.evaluate((id) => (window as any).__diagram.getState().setEdgeLabel(id, 'Moved'), edgeId);
     const label = page.locator('.edge-label');
-    const before = (await label.boundingBox())!;
-    await drag(page, { x: before.x + before.width / 2, y: before.y + before.height / 2 }, { x: before.x + before.width / 2 + 30, y: before.y + before.height / 2 - 40 });
-    expect((await edgeData(page)).data.labelOffset).toEqual({ x: 30, y: -40 });
+    const centre = async () => {
+      const r = (await label.boundingBox())!;
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    };
+    // Drag it a quarter of the way along the arrow, a little above the line.
+    const start = await centre();
+    const lineLeft = a.x + a.width;
+    const lineLength = b.x - lineLeft;
+    const to = { x: start.x - lineLength / 4, y: start.y - 20 };
+    await page.keyboard.down('Alt'); // exact placement, no snapping
+    await drag(page, start, to);
+    await page.keyboard.up('Alt');
+    const dropped = await centre();
+    expect(Math.abs(dropped.x - to.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(dropped.y - to.y)).toBeLessThanOrEqual(1);
+    const { data } = await edgeData(page);
+    expect(data.labelT).toBeGreaterThan(0.2);
+    expect(data.labelT).toBeLessThan(0.3);
 
     // Undo restores the original position in one step.
     await page.keyboard.press('Control+z');
-    expect((await edgeData(page)).data.labelOffset).toBeUndefined();
+    expect((await edgeData(page)).data.labelT).toBeUndefined();
     await page.keyboard.press('Control+y');
 
-    // Moving a shape moves the label with the arrow.
+    // Stretching the arrow by 100px moves the label by its share of that, smoothly, and keeps it level.
     const cb = await centerOf(page, b.id);
-    const labelBefore = (await label.boundingBox())!;
-    await drag(page, cb, { x: cb.x + 100, y: cb.y });
-    const labelAfter = (await label.boundingBox())!;
-    expect(labelAfter.x).toBeGreaterThan(labelBefore.x + 20);
+    const before = await centre();
+    await page.mouse.move(cb.x, cb.y);
+    await page.mouse.down();
+    let last = before;
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(cb.x + i * 10, cb.y);
+      const now = await centre();
+      expect(Math.abs(now.x - last.x)).toBeLessThan(6); // no hops
+      expect(Math.abs(now.y - before.y)).toBeLessThanOrEqual(1);
+      last = now;
+    }
+    await page.mouse.up();
+    const after = await centre();
+    expect(Math.abs(after.x - before.x - 100 * (await edgeData(page)).data.labelT)).toBeLessThanOrEqual(3);
+  });
+});
+
+test.describe('arrow label selection and snapping', () => {
+  async function labelledPair(page: Page) {
+    const pair = await connectedPair(page);
+    await page.evaluate((id) => (window as any).__diagram.getState().setEdgeLabel(id, 'Label'), pair.edgeId);
+    return pair;
+  }
+  const centreOf = async (page: Page, selector: string) => {
+    const r = (await page.locator(selector).first().boundingBox())!;
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+
+  test('clicking a label frames it like a selected shape', async ({ page }) => {
+    await labelledPair(page);
+    const label = page.locator('.edge-label');
+    const frame = () => label.evaluate((el) => getComputedStyle(el, '::after').borderTopStyle);
+    expect(await frame()).toBe('none');
+    await label.click();
+    await expect(label).toHaveClass(/is-selected/);
+    expect(await frame()).toBe('solid');
+    // The frame sits just outside the label, like a shape's.
+    const inset = await label.evaluate((el) => getComputedStyle(el, '::after').top);
+    expect(parseFloat(inset)).toBeLessThan(0);
+
+    // Typing in it looks the same: same box, same frame, no extra ring.
+    const look = () =>
+      label.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const after = getComputedStyle(el, '::after');
+        return { box: [r.x, r.y, r.width, r.height].map(Math.round), frame: [after.top, after.borderTopWidth, after.borderRadius], shadow: getComputedStyle(el).boxShadow };
+      });
+    const selected = await look();
+    await page.keyboard.press('Enter');
+    await expect(label).toHaveClass(/is-editing/);
+    expect(await look()).toEqual(selected);
+  });
+
+  test('a dragged label snaps into line with shapes and shows a guide', async ({ page }) => {
+    const { a } = await labelledPair(page);
+    // A third box below, between A and B.
+    await addBoxAt(page, 560, 500, 'C');
+    const c = (await diagram(page)).nodes[2];
+    const cCentre = await centerOf(page, c.id);
+    const start = await centreOf(page, '.edge-label');
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    // Just off C's centre line, and well clear of the arrow.
+    await page.mouse.move(cCentre.x + 3, start.y - 40, { steps: 10 });
+    const held = await centreOf(page, '.edge-label');
+    expect(Math.abs(held.x - cCentre.x)).toBeLessThanOrEqual(0.5);
+    expect(await page.locator('.guide-line').count()).toBeGreaterThan(0);
+    await page.mouse.up();
+    await expect(page.locator('.guide-line')).toHaveCount(0);
+    expect((await diagram(page)).nodes.find((n) => n.id === a.id)).toBeTruthy();
+  });
+
+  test('a dragged label snaps onto its own line, unless Alt is held', async ({ page }) => {
+    const { a } = await labelledPair(page);
+    const lineY = (await centerOf(page, a.id)).y;
+    const start = await centreOf(page, '.edge-label');
+
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - 60, lineY - 3, { steps: 10 });
+    await page.mouse.up();
+    expect(Math.abs((await centreOf(page, '.edge-label')).y - lineY)).toBeLessThanOrEqual(0.5);
+
+    const now = await centreOf(page, '.edge-label');
+    await page.keyboard.down('Alt');
+    await page.mouse.move(now.x, now.y);
+    await page.mouse.down();
+    await page.mouse.move(now.x, lineY - 4, { steps: 4 });
+    await page.mouse.move(now.x, lineY - 4);
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    expect(Math.abs((await centreOf(page, '.edge-label')).y - (lineY - 4))).toBeLessThanOrEqual(0.5);
   });
 });
 
