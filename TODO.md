@@ -26,7 +26,9 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 | 7 | Recent files | **S** | IndexedDB list of file handles / Drive IDs plus a start screen. Local files only would be XS–S |
 | 8 | Sharing | **L** | Needs storage, identity and permissions, plus an infosec review. **XL** if it needs our own backend rather than Drive sharing |
 | 9 | Co-working | **XL** | CRDT sync, real-time server, presence, per-user undo replacing the current history, offline merge |
-| 10 | AireBlocks tab | **M** | Library panel and branded node types, assuming brand assets are supplied. **L** if nodes link to live AireBlocks config |
+| 10 | AireBlocks tab | **M** | Library panel and branded node types, assuming brand assets are supplied. **L** if nodes link to live AireBlocks config; **XL** with conversion to real config files |
+| 11 | Arrange and view | **S** | Z-order commands plus a manual light/dark toggle; both are small, self-contained changes |
+| 12 | AI generation and chat | **L** | An AI-friendly file format is cheap once 3 exists; describe-to-diagram and a built-in chatbot need an LLM backend, prompting and an infosec review |
 
 ---
 
@@ -36,11 +38,18 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 - [ ] **Shape fill colour**, with a curated palette that looks good in light and dark mode, plus a custom picker
 - [ ] **Shape border**: colour, width, style (solid / dashed / dotted), none
 - [ ] **Transparency / opacity**: fill and whole-item
-- [ ] **Text styling**: size, bold / italic / underline, colour, alignment (left / centre / right, top / middle / bottom)
+  - Quick toggle between an opaque box and a transparent one (no fill, outline only)
+- [ ] **Text styling**: size, bold / italic / underline, colour
+  - Horizontal alignment: left / centre / right
+  - Vertical alignment: top / middle / bottom
+  - Applies to box text and arrow labels alike
+- [ ] **Inline formatting while typing**: wrap text in backticks (`` `like this` ``) for a monospace font
+- [ ] **Markdown styling** in text: `**bold**`, `*italic*`, `` `code` ``, lists, maybe links
+  - Edit as Markdown source, show it rendered; decide what happens to the markers when the box isn't being edited
 - [ ] **Line styling**: colour, stroke width, solid / dashed / dotted
 - [ ] **Line head types** for each end: arrow, none (later maybe open arrow, diamond, circle)
   - Replaces the current double-headed toggle with per-end choices; migrate existing `doubleHeaded` arrows
-- [ ] **Label styling** on arrows (reuse text styling)
+- [ ] **Label styling** on arrows (reuse text styling), including **text size** of arrow labels
 - [ ] Copy / paste style (format painter), and "set as default style for new items"
 - [ ] Undo groups and persistence for every style change; old diagrams load with defaults
 
@@ -48,6 +57,7 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 - Free colour picker, or a fixed palette only? A palette keeps diagrams looking consistent.
 - Where does the panel live: floating next to the selection (Figma-style) or a fixed side panel (draw.io-style)?
 - Should styles be themeable, so a "theme" restyles a whole diagram?
+- Full Markdown, or only a small subset (bold, italic, code)? A subset keeps boxes readable and export simpler.
 
 ---
 
@@ -69,6 +79,7 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 ## 3. Save to / load from a local file · **M**
 
 - [ ] Define a versioned file format (extend the existing `flow-diagram:v1` JSON), with a schema and validation
+  - Keep it simple enough for an AI (or a person) to write by hand: readable ids, positions optional with auto-layout filling them in, styling optional with defaults (see 12)
 - [ ] **Save** / **Save as** with the File System Access API (keeps a handle so Ctrl+S saves in place); download as a fallback for other browsers
 - [ ] **Open** from file, plus drag-and-drop a file onto the canvas
 - [ ] **New** diagram; "unsaved changes" indicator and a warning before discarding them
@@ -179,6 +190,8 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 - [ ] Optional structured fields per node (e.g. task name, endpoint URL/method, form ID) shown on or under the node
 - [ ] Branding: official logos, colours and fonts; light and dark variants
 - [ ] Later: link nodes to real AireBlocks config (open the actual flow/endpoint/form, or import a workflow as a diagram)
+- [ ] Later: **convert an AireBlocks workflow diagram into real config files** (e.g. AireFlow workflow definitions), the reverse of importing
+  - Needs validation first: only diagrams that map to a valid workflow can be exported
 
 **Depends on:** 1 (styling) for colours/borders; ideally the library panel is designed together with 1.
 
@@ -186,15 +199,49 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 - Where do the brand assets come from (logos, colour codes, usage rules), and are they cleared for this use?
 - Which node types matter most, and what does each need to show?
 - Should arrows between AireBlocks nodes mean something (e.g. a valid AireFlow transition), with validation?
+- For config export: which config formats and versions, and is the output a starting point to edit or deployable as is?
+
+---
+
+## 11. Arrange and view · **S**
+
+- [ ] **Bring forward / send backward** (plus bring to front / send to back) for overlapping items, from the context menu and keyboard shortcuts
+  - Store a z-order on each node; arrows stay above or below boxes consistently
+- [ ] **Manual light / dark toggle** (light / dark / follow system), remembered per browser
+
+**Questions**
+- Should arrows have their own z-order, or always draw above shapes?
+
+---
+
+## 12. AI generation and chat · **L**
+
+**Nice to have.**
+
+- [ ] **AI-readable file format**: a simple, documented JSON (the file format from 3) that an AI can read and write reliably
+  - Publish the schema and a short example so any AI tool can generate a valid diagram
+  - Import tolerates missing positions and styles: auto-layout places the boxes
+- [ ] **Describe a diagram and have AI generate it**: text prompt → JSON → diagram on the canvas
+- [ ] **First-class chatbot**: a chat panel that can create, edit and explain the current diagram ("add an error path after Validate", "tidy the layout")
+  - Changes go through the normal store, so they are undoable as one step
+- [ ] Auto-layout for generated diagrams (needed by both of the above)
+
+**Depends on:** 3 (file format); auto-layout helps imported files in general.
+
+**Questions**
+- Which AI provider and where does it run (direct from the browser with a key, or via our own backend)?
+- Information security: diagram content would be sent to the AI service. Check against company policy before building.
+- Could the chatbot also produce AireBlocks diagrams (10) and, later, config?
 
 ---
 
 ## Suggested order
 
 1. **Save / load file (3)**: the file format underpins Drive, recent files, sharing and co-working.
-2. **Export image (4)**: quick, high value, and independent.
+2. **Export image (4)** and **Arrange and view (11)**: quick, high value, and independent.
 3. **Styling (1)**, then **perimeter connection points (2)**: both extend the data model, so do them before files spread widely.
 4. **Image nodes (5)**
 5. **AireBlocks tab (10)**: builds on styling and the shape library panel.
-6. **Google Drive (6)** → **Recent files (7)**
-7. **Sharing (8)** → **Co-working (9)**: need hosting, auth and an infosec review first.
+6. **AI generation and chat (12)**: once the file format is settled; can start with "AI writes the JSON" before a built-in chatbot.
+7. **Google Drive (6)** → **Recent files (7)**
+8. **Sharing (8)** → **Co-working (9)**: need hosting, auth and an infosec review first.
