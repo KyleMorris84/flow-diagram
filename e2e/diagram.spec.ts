@@ -367,7 +367,7 @@ test.describe('shapes', () => {
     await expect(nodeLocator(page, n.id).locator('.shape-outline .shape-detail')).toHaveCount(1);
   });
 
-  test('quick-add copies the source shape, but a decision leads to a process box', async ({ page }) => {
+  test('quick-add always adds a rectangle, whatever the source shape', async ({ page }) => {
     await addBoxAt(page, 300, 300, 'Start', 'Start / End');
     const [start] = (await diagram(page)).nodes;
     await page.mouse.move(...(Object.values(await centerOf(page, start.id)).slice(0, 2) as [number, number]));
@@ -382,7 +382,7 @@ test.describe('shapes', () => {
     await page.keyboard.press('Escape');
 
     const shapes = (await diagram(page)).nodes.map((n) => n.shape);
-    expect(shapes).toEqual(['terminator', 'terminator', 'decision', 'process']);
+    expect(shapes).toEqual(['terminator', 'process', 'decision', 'process']);
   });
 
   test('change shape from the context menu keeps text and arrows', async ({ page }) => {
@@ -536,25 +536,128 @@ test.describe('arrow labels', () => {
     expect(label.y + label.height).toBeGreaterThan(lineY - 15);
   });
 
-  test('labels can be dragged, and keep their offset when shapes move', async ({ page }) => {
-    const { b, edgeId } = await connectedPair(page);
+  test('labels can be dragged, and keep their place along the arrow when shapes move', async ({ page }) => {
+    const { a, b, edgeId } = await connectedPair(page);
     await page.evaluate((id) => (window as any).__diagram.getState().setEdgeLabel(id, 'Moved'), edgeId);
     const label = page.locator('.edge-label');
-    const before = (await label.boundingBox())!;
-    await drag(page, { x: before.x + before.width / 2, y: before.y + before.height / 2 }, { x: before.x + before.width / 2 + 30, y: before.y + before.height / 2 - 40 });
-    expect((await edgeData(page)).data.labelOffset).toEqual({ x: 30, y: -40 });
+    const centre = async () => {
+      const r = (await label.boundingBox())!;
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    };
+    // Drag it a quarter of the way along the arrow, a little above the line.
+    const start = await centre();
+    const lineLeft = a.x + a.width;
+    const lineLength = b.x - lineLeft;
+    const to = { x: start.x - lineLength / 4, y: start.y - 20 };
+    await page.keyboard.down('Alt'); // exact placement, no snapping
+    await drag(page, start, to);
+    await page.keyboard.up('Alt');
+    const dropped = await centre();
+    expect(Math.abs(dropped.x - to.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(dropped.y - to.y)).toBeLessThanOrEqual(1);
+    const { data } = await edgeData(page);
+    expect(data.labelT).toBeGreaterThan(0.2);
+    expect(data.labelT).toBeLessThan(0.3);
 
     // Undo restores the original position in one step.
     await page.keyboard.press('Control+z');
-    expect((await edgeData(page)).data.labelOffset).toBeUndefined();
+    expect((await edgeData(page)).data.labelT).toBeUndefined();
     await page.keyboard.press('Control+y');
 
-    // Moving a shape moves the label with the arrow.
+    // Stretching the arrow by 100px moves the label by its share of that, smoothly, and keeps it level.
     const cb = await centerOf(page, b.id);
-    const labelBefore = (await label.boundingBox())!;
-    await drag(page, cb, { x: cb.x + 100, y: cb.y });
-    const labelAfter = (await label.boundingBox())!;
-    expect(labelAfter.x).toBeGreaterThan(labelBefore.x + 20);
+    const before = await centre();
+    await page.mouse.move(cb.x, cb.y);
+    await page.mouse.down();
+    let last = before;
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(cb.x + i * 10, cb.y);
+      const now = await centre();
+      expect(Math.abs(now.x - last.x)).toBeLessThan(6); // no hops
+      expect(Math.abs(now.y - before.y)).toBeLessThanOrEqual(1);
+      last = now;
+    }
+    await page.mouse.up();
+    const after = await centre();
+    expect(Math.abs(after.x - before.x - 100 * (await edgeData(page)).data.labelT)).toBeLessThanOrEqual(3);
+  });
+});
+
+test.describe('arrow label selection and snapping', () => {
+  async function labelledPair(page: Page) {
+    const pair = await connectedPair(page);
+    await page.evaluate((id) => (window as any).__diagram.getState().setEdgeLabel(id, 'Label'), pair.edgeId);
+    return pair;
+  }
+  const centreOf = async (page: Page, selector: string) => {
+    const r = (await page.locator(selector).first().boundingBox())!;
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+
+  test('clicking a label frames it like a selected shape', async ({ page }) => {
+    await labelledPair(page);
+    const label = page.locator('.edge-label');
+    const frame = () => label.evaluate((el) => getComputedStyle(el, '::after').borderTopStyle);
+    expect(await frame()).toBe('none');
+    await label.click();
+    await expect(label).toHaveClass(/is-selected/);
+    expect(await frame()).toBe('solid');
+    // The frame sits just outside the label, like a shape's.
+    const inset = await label.evaluate((el) => getComputedStyle(el, '::after').top);
+    expect(parseFloat(inset)).toBeLessThan(0);
+
+    // Typing in it looks the same: same box, same frame, no extra ring.
+    const look = () =>
+      label.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const after = getComputedStyle(el, '::after');
+        return { box: [r.x, r.y, r.width, r.height].map(Math.round), frame: [after.top, after.borderTopWidth, after.borderRadius], shadow: getComputedStyle(el).boxShadow };
+      });
+    const selected = await look();
+    await page.keyboard.press('Enter');
+    await expect(label).toHaveClass(/is-editing/);
+    expect(await look()).toEqual(selected);
+  });
+
+  test('a dragged label snaps into line with shapes and shows a guide', async ({ page }) => {
+    const { a } = await labelledPair(page);
+    // A third box below, between A and B.
+    await addBoxAt(page, 560, 500, 'C');
+    const c = (await diagram(page)).nodes[2];
+    const cCentre = await centerOf(page, c.id);
+    const start = await centreOf(page, '.edge-label');
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    // Just off C's centre line, and well clear of the arrow.
+    await page.mouse.move(cCentre.x + 3, start.y - 40, { steps: 10 });
+    const held = await centreOf(page, '.edge-label');
+    expect(Math.abs(held.x - cCentre.x)).toBeLessThanOrEqual(0.5);
+    expect(await page.locator('.guide-line').count()).toBeGreaterThan(0);
+    await page.mouse.up();
+    await expect(page.locator('.guide-line')).toHaveCount(0);
+    expect((await diagram(page)).nodes.find((n) => n.id === a.id)).toBeTruthy();
+  });
+
+  test('a dragged label snaps onto its own line, unless Alt is held', async ({ page }) => {
+    const { a } = await labelledPair(page);
+    const lineY = (await centerOf(page, a.id)).y;
+    const start = await centreOf(page, '.edge-label');
+
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - 60, lineY - 3, { steps: 10 });
+    await page.mouse.up();
+    expect(Math.abs((await centreOf(page, '.edge-label')).y - lineY)).toBeLessThanOrEqual(0.5);
+
+    const now = await centreOf(page, '.edge-label');
+    await page.keyboard.down('Alt');
+    await page.mouse.move(now.x, now.y);
+    await page.mouse.down();
+    await page.mouse.move(now.x, lineY - 4, { steps: 4 });
+    await page.mouse.move(now.x, lineY - 4);
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    expect(Math.abs((await centreOf(page, '.edge-label')).y - (lineY - 4))).toBeLessThanOrEqual(0.5);
   });
 });
 
@@ -634,7 +737,7 @@ test.describe('quick-add shape menu', () => {
     await plus.hover();
     const menu = page.getByRole('group', { name: 'Add shape right' });
     await expect(menu).toBeVisible();
-    // Decisions lead to a Process box by default.
+    // A Process box is the default, whatever the source shape.
     await expect(menu.locator('.is-current')).toHaveAttribute('aria-label', 'Process');
     await menu.getByRole('button', { name: 'Database' }).click();
     await page.keyboard.press('Escape');
@@ -649,7 +752,7 @@ test.describe('quick-add shape menu', () => {
     await page.mouse.move(c.x, c.y);
     await page.getByRole('button', { name: 'Add connected box bottom' }).click();
     await page.keyboard.press('Escape');
-    expect((await diagram(page)).nodes.map((x) => x.shape)).toEqual(['terminator', 'terminator']);
+    expect((await diagram(page)).nodes.map((x) => x.shape)).toEqual(['terminator', 'process']);
   });
 });
 
@@ -720,4 +823,115 @@ test('arrows stay right-angled when created while zoomed in', async ({ page }) =
       expect(level, `zoom scroll ${scroll}: segment ${i} is diagonal`).toBe(true);
     }
   }
+});
+
+test.describe('export as image', () => {
+  /** Opens the dialog, sets options and downloads; returns the file's bytes and name. */
+  async function exportFile(page: Page, choose: (dialog: ReturnType<Page['getByRole']>) => Promise<void> = async () => {}) {
+    await page.getByRole('button', { name: 'Export as image' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export as image' });
+    await choose(dialog);
+    const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download' }).click()]);
+    const stream = await download.createReadStream();
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Uint8Array);
+    const data = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    chunks.reduce((offset, c) => (data.set(c, offset), offset + c.length), 0);
+    return { name: download.suggestedFilename(), data, text: new TextDecoder().decode(data), dialog };
+  }
+
+  /** Width and height from a PNG's header. */
+  const pngSize = (png: Uint8Array) => {
+    const view = new DataView(png.buffer, png.byteOffset);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  };
+
+  test('downloads the whole diagram as a 2× PNG sized to fit it', async ({ page }) => {
+    const { a, b } = await connectedPair(page);
+    const { name, data, text, dialog } = await exportFile(page);
+    await expect(dialog).toBeHidden();
+    expect(name).toMatch(/^diagram .+\.png$/);
+    expect(text.slice(1, 4)).toBe('PNG');
+    // Both boxes plus 24px padding on each side, at 2×.
+    const size = pngSize(data);
+    const expectedWidth = b.x + b.width - a.x + 48;
+    expect(Math.abs(size.width / 2 - expectedWidth)).toBeLessThanOrEqual(2);
+    expect(Math.abs(size.height / 2 - (a.height + 48))).toBeLessThanOrEqual(2);
+  });
+
+  test('SVG export holds the shapes, arrow, label and text, without selection chrome', async ({ page }) => {
+    const { a, edgeId } = await connectedPair(page);
+    await page.evaluate((id) => {
+      const s = (window as any).__diagram.getState();
+      s.setEdgeLabel(id, 'Yes');
+      s.selectOnly(s.nodes[0].id);
+    }, edgeId);
+    const { text: svg } = await exportFile(page, async (d) => {
+      await d.getByRole('button', { name: 'SVG' }).click();
+      await d.getByRole('button', { name: 'Whole diagram' }).click();
+    });
+    expect(svg.startsWith('<svg')).toBe(true);
+    expect(svg).toContain('shape-body');
+    expect(svg).toContain('flow-edge');
+    expect(svg).toContain('marker-end');
+    expect(svg).toContain('>Yes<');
+    expect(svg).toContain('>A<');
+    expect(svg).toContain('>B<');
+    expect(svg).not.toContain('react-flow__handle');
+    expect(svg).not.toContain('is-selected');
+    expect(svg).toContain('@font-face');
+    // The selection is back afterwards.
+    expect((await diagram(page)).nodes.find((n) => n.id === a.id)!.selected).toBe(true);
+  });
+
+  test('exports only the selection when asked', async ({ page }) => {
+    const { a } = await connectedPair(page);
+    await page.evaluate((id) => (window as any).__diagram.getState().selectOnly(id), a.id);
+    const { text: svg } = await exportFile(page, async (d) => {
+      await expect(d.getByRole('button', { name: 'Selection' })).toHaveAttribute('aria-pressed', 'true');
+      await d.getByRole('button', { name: 'SVG' }).click();
+    });
+    expect(svg).toContain('>A<');
+    expect(svg).not.toContain('>B<');
+    expect(svg).not.toContain('flow-edge');
+  });
+
+  test('transparent background, and a grid when there is one', async ({ page }) => {
+    await connectedPair(page);
+    const plain = await exportFile(page, async (d) => {
+      await d.getByRole('button', { name: 'SVG' }).click();
+      await d.getByRole('checkbox', { name: 'Fill' }).uncheck();
+    });
+    expect(plain.text).not.toMatch(/<svg[^>]*><rect/);
+
+    const grid = await exportFile(page, async (d) => {
+      await d.getByRole('checkbox', { name: 'Fill' }).check();
+      await d.getByRole('checkbox', { name: 'Grid' }).check();
+    });
+    const svg = grid.text;
+    expect(svg).toMatch(/<svg[^>]*><rect width="100%" height="100%" fill="[^"]+"\/>/);
+    expect(svg).toContain('id="export-grid"');
+  });
+
+  test('Copy puts a PNG on the clipboard', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await connectedPair(page);
+    await page.getByRole('button', { name: 'Export as image' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export as image' });
+    await dialog.getByRole('button', { name: 'Copy' }).click();
+    await expect(dialog.getByRole('status')).toHaveText(/Copied a \d+ × \d+ px image/);
+    const types = await page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types));
+    expect(types).toContain('image/png');
+  });
+
+  test('Ctrl+Shift+E opens the dialog and Escape closes it', async ({ page }) => {
+    await connectedPair(page);
+    await page.keyboard.press('Control+Shift+E');
+    const dialog = page.getByRole('dialog', { name: 'Export as image' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Delete'); // must not delete anything behind the dialog
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect((await diagram(page)).nodes).toHaveLength(2);
+  });
 });

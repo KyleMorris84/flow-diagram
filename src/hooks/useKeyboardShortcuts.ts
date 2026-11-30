@@ -19,6 +19,7 @@ export function useKeyboardShortcuts() {
       if (isTypingTarget(e.target)) return;
 
       const state = useDiagram.getState();
+      if (state.exportOpen) return; // the dialog handles its own keys
       if (state.editingId || state.editingEdgeId) {
         // Something is in edit mode but its editor lost focus (e.g. a key arrived before it
         // could focus): give focus back so the keystroke lands in the text, not a shortcut.
@@ -32,7 +33,10 @@ export function useKeyboardShortcuts() {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
-      if (mod && key === 'z' && !e.shiftKey) {
+      if (mod && e.shiftKey && key === 'e') {
+        e.preventDefault();
+        state.setExportOpen(true);
+      } else if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         state.undo();
       } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {

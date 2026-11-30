@@ -95,12 +95,13 @@ Rough T-shirt sizes for one developer, including tests and polish. Treat them as
 
 ## 4. Export as an image · **S**
 
-- [ ] Export **PNG** (with a scale option, e.g. 1× / 2× / 3×) and **SVG**
-- [ ] Choose: whole diagram or current selection; with or without background / grid; padding
-- [ ] Transparent background option (PNG)
-- [ ] Respect light/dark theme, or force light for exports
-- [ ] Copy image to clipboard
+- [x] Export **PNG** (with a scale option, e.g. 1× / 2× / 3×) and **SVG**
+- [x] Choose: whole diagram or current selection; with or without background / grid; padding
+- [x] Transparent background option (PNG)
+- [x] Respect light/dark theme, or force light for exports
+- [x] Copy image to clipboard
 - [ ] Later: PDF export
+- [ ] Later: native SVG (real `<path>`/`<text>` instead of HTML in a `<foreignObject>`), so exports edit cleanly in Inkscape/Illustrator/Office and stay small. Today's SVGs open fine in browsers but carry every computed style inline (~600 KB for a 5-shape diagram)
 
 **Questions**
 - Should exports carry an embedded copy of the diagram so they can be re-opened for editing (draw.io does this with PNG metadata)?

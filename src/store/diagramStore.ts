@@ -13,7 +13,7 @@ import type { GuideLine } from '../geometry/guides';
 import { quickCreatePosition } from '../geometry/placement';
 import { handleId, normalizeOffset, parseHandleId } from '../geometry/ports';
 import { routeOrthogonal, sidePoint } from '../geometry/routing';
-import { quickCreateShape, SHAPES, type ShapeType } from '../geometry/shapes';
+import { QUICK_CREATE_SHAPE, SHAPES, type ShapeType } from '../geometry/shapes';
 import { snapRect } from '../geometry/snap';
 import type { SpacingMarker } from '../geometry/spacing';
 import { rectsOverlap, SIDES, type Point, type Rect, type Side } from '../geometry/types';
@@ -41,7 +41,12 @@ export type EdgeData = {
   sourceOffset?: number;
   targetOffset?: number;
   label?: string;
-  /** How far the user dragged the label from its default spot. */
+  /**
+   * Where the user dragged the label: `labelT` is how far along the arrow it
+   * hangs (0–1, by length), and `labelOffset` is from that point to the
+   * label's centre. Older diagrams have only an offset, from the default spot.
+   */
+  labelT?: number;
   labelOffset?: Point;
   /** Arrowheads at both ends. */
   doubleHeaded?: boolean;
@@ -68,6 +73,8 @@ interface DiagramState extends Snapshot {
   hoveredId: string | null;
   /** A node drag is in progress. */
   isDragging: boolean;
+  /** The "Export as image" dialog is showing. */
+  exportOpen: boolean;
   past: Snapshot[];
   future: Snapshot[];
   pending: Snapshot | null;
@@ -80,6 +87,7 @@ interface DiagramState extends Snapshot {
   setSnapDisabled: (disabled: boolean) => void;
   setHoveredId: (id: string | null) => void;
   setDragging: (dragging: boolean) => void;
+  setExportOpen: (open: boolean) => void;
   clearGuides: () => void;
 
   addBox: (center: XYPosition, shape?: ShapeType) => string;
@@ -103,7 +111,8 @@ interface DiagramState extends Snapshot {
   startEditingLabel: (edgeId: string, replaceWith?: string) => void;
   stopEditingLabel: () => void;
   setEdgeLabel: (edgeId: string, text: string) => void;
-  setLabelOffset: (edgeId: string, offset: Point) => void;
+  /** Places a dragged label `t` of the way along its arrow, its centre `offset` from there. */
+  setLabelPosition: (edgeId: string, t: number, offset: Point) => void;
   selectEdgeOnly: (edgeId: string) => void;
   setText: (id: string, text: string) => void;
   /** Changes the shape of every selected node, keeping text, size and arrows. */
@@ -301,6 +310,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     snapDisabled: false,
     hoveredId: null,
     isDragging: false,
+    exportOpen: false,
     past: [],
     future: [],
     pending: null,
@@ -404,6 +414,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (get().hoveredId !== hoveredId) set({ hoveredId });
     },
     setDragging: (isDragging) => set({ isDragging }),
+    setExportOpen: (exportOpen) => set({ exportOpen }),
     clearGuides: () => set({ guides: [], spacings: [] }),
 
     addBox: (center, shape = 'process') => {
@@ -437,7 +448,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (!source) return null;
       get().beginAction();
       const sourceRect = nodeRect(source);
-      const shape = chosenShape ?? quickCreateShape(shapeOf(source));
+      const shape = chosenShape ?? QUICK_CREATE_SHAPE;
       const spec = SHAPES[shape];
       // Same shape: copy the source's size if the user has set one. Otherwise use the default size.
       const fixedWidth = shape === shapeOf(source) ? source.data.fixedWidth : undefined;
@@ -541,7 +552,7 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (edge && !edge.data?.label?.trim()) {
         set({
           edges: get().edges.map((e) =>
-            e.id === editingEdgeId ? withEdgeData(e, { ...e.data, label: undefined, labelOffset: undefined }) : e,
+            e.id === editingEdgeId ? withEdgeData(e, { ...e.data, label: undefined, labelT: undefined, labelOffset: undefined }) : e,
           ),
         });
       }
@@ -552,8 +563,8 @@ export const useDiagram = create<DiagramState>()((set, get) => {
     setEdgeLabel: (edgeId, label) =>
       set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, label } } : e)) }),
 
-    setLabelOffset: (edgeId, labelOffset) =>
-      set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, labelOffset } } : e)) }),
+    setLabelPosition: (edgeId, labelT, labelOffset) =>
+      set({ edges: get().edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, labelT, labelOffset } } : e)) }),
 
     selectEdgeOnly: (edgeId) =>
       set({

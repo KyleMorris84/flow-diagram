@@ -1,8 +1,10 @@
 /* ---------------------------------------------------------------------------
  * Design tokens. Every colour in the app comes from here; dark mode just
- * redefines them.
+ * redefines them. `.theme-light` forces the light values on part of the page
+ * (used to export light images while the app is in dark mode).
  * ------------------------------------------------------------------------- */
-:root {
+:root,
+.theme-light {
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
   --bg: #f6f6f4;
@@ -504,14 +506,22 @@ body {
   cursor: grabbing;
 }
 
-.edge-label.is-selected {
-  color: var(--accent);
+/*
+ * Selected or being typed in: the same thin frame as a selected shape, so the
+ * label looks the same either way (the caret shows you're typing), just as shapes do.
+ */
+.edge-label.is-selected::after,
+.edge-label.is-editing::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--frame-gap) + var(--selection-stroke)) * var(--ctrl-scale));
+  border: calc(var(--selection-stroke) * var(--ctrl-scale)) solid var(--accent);
+  border-radius: calc(4px * var(--ctrl-scale));
+  pointer-events: none;
 }
 
-/* Shows you're typing here: a solid 1.25px ring on screen at any zoom, a touch lighter than a selection. */
 .edge-label.is-editing {
   cursor: text;
-  box-shadow: 0 0 0 calc(1.25px * var(--ctrl-scale)) var(--accent);
 }
 
 .edge-label-text {
@@ -770,6 +780,179 @@ body {
 .menu-item kbd {
   font: 400 11px/1 var(--font);
   color: var(--text-muted);
+}
+
+/* Image export -------------------------------------------------------------
+ * Applied to the canvas for the moment it is copied into an image (see exportImage.ts).
+ */
+.is-exporting,
+.is-exporting * {
+  transition: none !important;
+  animation: none !important;
+}
+
+.is-exporting .shape-text.is-empty::before {
+  display: none;
+}
+
+.export-transparent .edge-label {
+  background: transparent;
+}
+
+/* Export dialog ----------------------------------------------------------- */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(10, 10, 15, 0.25);
+  animation: quick-add-in 0.1s ease-out;
+}
+
+.dialog {
+  width: min(360px, 100%);
+  padding: 16px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  font: 400 13px/1.4 var(--font);
+  animation: menu-in 0.1s ease-out;
+}
+
+.dialog h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.dialog-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+
+.dialog-row-label {
+  color: var(--text-muted);
+}
+
+.segmented {
+  display: inline-flex;
+  width: fit-content;
+  padding: 2px;
+  gap: 2px;
+  background: var(--surface-hover);
+  border-radius: 8px;
+}
+
+.segmented button {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 500 12px/1 var(--font);
+  cursor: pointer;
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-box);
+}
+
+.segmented button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dialog-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.dialog-checks label,
+.dialog-row input[type='number'] {
+  font: inherit;
+  color: inherit;
+}
+
+.dialog-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dialog-checks input,
+.segmented button:focus-visible,
+.dialog-button:focus-visible {
+  accent-color: var(--accent);
+  outline-color: var(--accent);
+}
+
+.dialog-row input[type='number'] {
+  width: 64px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.dialog-meta {
+  min-height: 18px;
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.dialog-meta.is-error {
+  color: var(--danger);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dialog-button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: 500 13px/1 var(--font);
+  cursor: pointer;
+}
+
+.dialog-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.dialog-button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.dialog-button.is-primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.dialog-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Empty state ------------------------------------------------------------- */

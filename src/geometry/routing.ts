@@ -236,23 +236,59 @@ export function roundedPath(points: Point[], radius = 10): string {
   return `${d} L${last.x},${last.y}`;
 }
 
+export interface PointOnRoute extends Point {
+  /** Direction of the segment the point is on. */
+  orientation: 'horizontal' | 'vertical';
+}
+
+const segmentLength = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
+
+/** Segments shorter than this (small jogs) take their direction from a neighbour, so labels don't flip on them. */
+const MIN_ORIENTATION_SEGMENT = 30;
+
+function orientationAt(points: Point[], i: number): PointOnRoute['orientation'] {
+  const own = (j: number) => (Math.abs(points[j].y - points[j + 1].y) < 0.01 ? 'horizontal' : 'vertical');
+  if (segmentLength(points[i], points[i + 1]) >= MIN_ORIENTATION_SEGMENT) return own(i);
+  const before = i > 0 ? segmentLength(points[i - 1], points[i]) : -1;
+  const after = i < points.length - 2 ? segmentLength(points[i + 1], points[i + 2]) : -1;
+  if (before < 0 && after < 0) return own(i);
+  return before >= after ? own(i - 1) : own(i + 1);
+}
+
 /**
- * Where an arrow's label goes by default: the middle of its longest straight
- * segment. Horizontal segments put the label above; vertical ones to the right.
+ * The point a fraction `t` (0–1) of the way along a route, measured by length.
+ * Labels hang off this, so as shapes move they slide smoothly along the line
+ * and keep their proportional place on it, instead of hopping between segments.
  */
-export function labelAnchor(points: Point[]): { x: number; y: number; orientation: 'horizontal' | 'vertical' } {
-  let best = { length: -1, i: 0 };
+export function pointAlong(points: Point[], t: number): PointOnRoute {
+  if (points.length === 0) return { x: 0, y: 0, orientation: 'horizontal' };
+  const total = points.slice(1).reduce((sum, p, i) => sum + segmentLength(points[i], p), 0);
+  let remaining = Math.min(1, Math.max(0, t)) * total;
   for (let i = 0; i < points.length - 1; i++) {
-    const length = Math.abs(points[i + 1].x - points[i].x) + Math.abs(points[i + 1].y - points[i].y);
-    // Prefer horizontal segments a little: labels read best above a line.
-    const weighted = points[i].y === points[i + 1].y ? length * 1.2 : length;
-    if (weighted > best.length) best = { length: weighted, i };
+    const a = points[i];
+    const b = points[i + 1];
+    const len = segmentLength(a, b);
+    if (remaining <= len || i === points.length - 2) {
+      const f = len === 0 ? 0 : Math.min(1, remaining / len);
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, orientation: orientationAt(points, i) };
+    }
+    remaining -= len;
   }
-  const a = points[best.i] ?? { x: 0, y: 0 };
-  const b = points[best.i + 1] ?? a;
-  return {
-    x: (a.x + b.x) / 2,
-    y: (a.y + b.y) / 2,
-    orientation: Math.abs(a.y - b.y) < 0.01 ? 'horizontal' : 'vertical',
-  };
+  return { ...points[0], orientation: 'horizontal' };
+}
+
+/** The fraction (0–1) along a route of the route's point nearest to `p`. */
+export function nearestFraction(points: Point[], p: Point): number {
+  let total = 0;
+  let best = { distance: Infinity, at: 0 };
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const len = segmentLength(a, b);
+    const f = len === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (len * len)));
+    const distance = Math.hypot(a.x + (b.x - a.x) * f - p.x, a.y + (b.y - a.y) * f - p.y);
+    if (distance < best.distance) best = { distance, at: total + f * len };
+    total += len;
+  }
+  return total === 0 ? 0.5 : best.at / total;
 }
