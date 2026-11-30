@@ -1,4 +1,4 @@
-# Flow
+# Sketch
 
 A friendly flow-diagram editor. Open it and start drawing: no sign-in, no setup.
 
