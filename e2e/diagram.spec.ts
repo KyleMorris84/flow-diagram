@@ -122,7 +122,7 @@ test('connects boxes by dropping anywhere on the target, and the arrow follows w
 
   const ca = await centerOf(page, a.id);
   await page.mouse.move(ca.x, ca.y); // hover to reveal connection points
-  const handle = nodeLocator(page, a.id).locator('.react-flow__handle-right.source');
+  const handle = nodeLocator(page, a.id).locator('[data-handleid="s-right"]');
   const hb = (await handle.boundingBox())!;
   const cb = await centerOf(page, b.id);
   await drag(page, { x: hb.x + hb.width / 2, y: hb.y + hb.height / 2 }, { x: cb.x + 10, y: cb.y + 5 });
@@ -148,8 +148,8 @@ test('dropping a new arrow exactly on a connection dot locks it to that dot', as
   const [a, b] = (await diagram(page)).nodes;
   const ca = await centerOf(page, a.id);
   await page.mouse.move(ca.x, ca.y);
-  const from = (await nodeLocator(page, a.id).locator('.react-flow__handle-bottom.source').boundingBox())!;
-  const to = (await nodeLocator(page, b.id).locator('.react-flow__handle-top.source').boundingBox())!;
+  const from = (await nodeLocator(page, a.id).locator('[data-handleid="s-bottom"]').boundingBox())!;
+  const to = (await nodeLocator(page, b.id).locator('[data-handleid="s-top"]').boundingBox())!;
   await drag(page, { x: from.x + from.width / 2, y: from.y + from.height / 2 }, { x: to.x + to.width / 2, y: to.y + to.height / 2 });
   expect(await edgeData(page)).toMatchObject({
     data: { sourceSide: 'bottom', targetSide: 'top' },
@@ -162,6 +162,34 @@ test('dropping a new arrow exactly on a connection dot locks it to that dot', as
   await page.keyboard.press('Escape');
   const edges = await page.evaluate(() => (window as any).__diagram.getState().edges.map((e: any) => e.data ?? null));
   expect(edges[1]).toBeNull();
+});
+
+test('bigger shapes get more connection points, and arrows can attach off-centre', async ({ page }) => {
+  await addBoxAt(page, 300, 300, 'A');
+  await addBoxAt(page, 700, 300, 'B');
+  const [a, b] = (await diagram(page)).nodes;
+  const dots = (id: string, side: string) => nodeLocator(page, id).locator(`.react-flow__handle.source.react-flow__handle-${side}`);
+  // A default 120px-wide box: three along the top, one on each short side.
+  await expect(dots(a.id, 'top')).toHaveCount(3);
+  await expect(dots(a.id, 'left')).toHaveCount(1);
+
+  const ca = await centerOf(page, a.id);
+  await page.mouse.move(ca.x, ca.y);
+  const from = (await nodeLocator(page, a.id).locator('[data-handleid="s-bottom@0.75"]').boundingBox())!;
+  const to = (await nodeLocator(page, b.id).locator('[data-handleid="s-top@0.25"]').boundingBox())!;
+  await drag(page, { x: from.x + from.width / 2, y: from.y + from.height / 2 }, { x: to.x + to.width / 2, y: to.y + to.height / 2 });
+  expect(await edgeData(page)).toMatchObject({
+    data: { sourceSide: 'bottom', sourceOffset: 0.75, targetSide: 'top', targetOffset: 0.25 },
+    sourceHandle: 's-bottom@0.75',
+    targetHandle: 't-top@0.25',
+  });
+
+  // Widening A adds more points along its top and bottom.
+  await page.evaluate((id) => {
+    const s = (window as any).__diagram.getState();
+    s.onNodesChange([{ type: 'dimensions', id, dimensions: { width: 300, height: 48 }, resizing: true, setAttributes: true }]);
+  }, a.id);
+  await expect.poll(() => dots(a.id, 'top').count()).toBeGreaterThan(3);
 });
 
 test('quick-add button creates a connected box one gap away', async ({ page }) => {
@@ -535,7 +563,7 @@ test.describe('pinned connection points', () => {
     const { a, b, edgeId } = await connectedPair(page);
     await page.evaluate((id) => (window as any).__diagram.getState().selectEdgeOnly(id), edgeId);
     const end = (await page.locator('.react-flow__edgeupdater-target').boundingBox())!;
-    const dot = (await nodeLocator(page, b.id).locator('.react-flow__handle-bottom.source').boundingBox())!;
+    const dot = (await nodeLocator(page, b.id).locator('[data-handleid="s-bottom"]').boundingBox())!;
     await drag(page, { x: end.x + end.width / 2, y: end.y + end.height / 2 }, { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 });
     expect(await edgeData(page)).toMatchObject({ data: { targetSide: 'bottom' }, targetHandle: 't-bottom' });
 

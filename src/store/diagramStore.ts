@@ -11,6 +11,7 @@ import { create } from 'zustand';
 import { pickSides } from '../geometry/anchors';
 import type { GuideLine } from '../geometry/guides';
 import { quickCreatePosition } from '../geometry/placement';
+import { handleId, normalizeOffset, parseHandleId } from '../geometry/ports';
 import { routeOrthogonal, sidePoint } from '../geometry/routing';
 import { quickCreateShape, SHAPES, type ShapeType } from '../geometry/shapes';
 import { snapRect } from '../geometry/snap';
@@ -36,6 +37,9 @@ export type EdgeData = {
   /** Set when the user re-routed this end onto a specific side: it stays there. */
   sourceSide?: Side;
   targetSide?: Side;
+  /** Where along a pinned side (0–1 from its top/left end). Missing means the middle. */
+  sourceOffset?: number;
+  targetOffset?: number;
   label?: string;
   /** How far the user dragged the label from its default spot. */
   labelOffset?: Point;
@@ -82,12 +86,16 @@ interface DiagramState extends Snapshot {
   /** Adds a connected node next to `sourceId`. `shape` overrides the default rule. */
   quickCreate: (sourceId: string, side: Side, shape?: ShapeType) => string | null;
   /** Adds an arrow. Sides given in `pins` lock those ends; otherwise they're automatic. */
-  connect: (source: string, target: string, pins?: Pick<EdgeData, 'sourceSide' | 'targetSide'>) => void;
+  connect: (
+    source: string,
+    target: string,
+    pins?: Pick<EdgeData, 'sourceSide' | 'targetSide' | 'sourceOffset' | 'targetOffset'>,
+  ) => void;
   /**
    * Moves one end of an arrow to `nodeId`. `pin` locks that end to a side;
    * null makes it automatic again.
    */
-  reconnect: (edgeId: string, end: EdgeEnd, nodeId: string, pin: Side | null) => void;
+  reconnect: (edgeId: string, end: EdgeEnd, nodeId: string, pin: Side | null, offset?: number) => void;
   /** Makes both ends of an arrow automatic again. */
   resetConnectionPoints: (edgeId: string) => void;
   /** Switches an arrow between one arrowhead and two. */
@@ -139,11 +147,18 @@ export function nodeRect(node: BoxNode): Rect {
  * Which side an automatic end should use when the other end is pinned: the one
  * giving the cleanest route (shortest, fewest bends).
  */
-function bestSideAgainst(free: Rect, pinned: Rect, pinnedSide: Side, freeIsSource: boolean, preferred: Side): Side {
+function bestSideAgainst(
+  free: Rect,
+  pinned: Rect,
+  pinnedSide: Side,
+  pinnedOffset: number | undefined,
+  freeIsSource: boolean,
+  preferred: Side,
+): Side {
   let best = { side: preferred, cost: Infinity };
+  const pinnedEnd = { rect: pinned, side: pinnedSide, point: sidePoint(pinned, pinnedSide, pinnedOffset) };
   for (const side of [preferred, ...SIDES.filter((s) => s !== preferred)]) {
     const freeEnd = { rect: free, side, point: sidePoint(free, side) };
-    const pinnedEnd = { rect: pinned, side: pinnedSide, point: sidePoint(pinned, pinnedSide) };
     const { cost } = freeIsSource ? routeOrthogonal(freeEnd, pinnedEnd) : routeOrthogonal(pinnedEnd, freeEnd);
     if (cost < best.cost - 0.5) best = { side, cost };
   }
@@ -161,15 +176,15 @@ export function anchorSides(edge: FlowEdge, sourceRect: Rect, targetRect: Rect):
   const pinnedTarget = edge.data?.targetSide;
   if (pinnedSource && pinnedTarget) return { source: pinnedSource, target: pinnedTarget };
   if (pinnedSource) {
-    return { source: pinnedSource, target: bestSideAgainst(targetRect, sourceRect, pinnedSource, false, facing.target) };
+    return { source: pinnedSource, target: bestSideAgainst(targetRect, sourceRect, pinnedSource, edge.data?.sourceOffset, false, facing.target) };
   }
   if (pinnedTarget) {
-    return { source: bestSideAgainst(sourceRect, targetRect, pinnedTarget, true, facing.source), target: pinnedTarget };
+    return { source: bestSideAgainst(sourceRect, targetRect, pinnedTarget, edge.data?.targetOffset, true, facing.source), target: pinnedTarget };
   }
   return facing;
 }
 
-/** Points every edge's handles at the sides chosen by anchorSides. */
+/** Points every edge's handles at the sides chosen by anchorSides (and, for pinned ends, the exact port). */
 function withAnchors(edges: FlowEdge[], nodes: BoxNode[]): FlowEdge[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   let changed = false;
@@ -178,8 +193,8 @@ function withAnchors(edges: FlowEdge[], nodes: BoxNode[]): FlowEdge[] {
     const target = byId.get(edge.target);
     if (!source || !target) return edge;
     const sides = anchorSides(edge, nodeRect(source), nodeRect(target));
-    const sourceHandle = `s-${sides.source}`;
-    const targetHandle = `t-${sides.target}`;
+    const sourceHandle = handleId('s', sides.source, edge.data?.sourceSide ? edge.data.sourceOffset : undefined);
+    const targetHandle = handleId('t', sides.target, edge.data?.targetSide ? edge.data.targetOffset : undefined);
     if (edge.sourceHandle === sourceHandle && edge.targetHandle === targetHandle) return edge;
     changed = true;
     return { ...edge, sourceHandle, targetHandle };
@@ -225,8 +240,10 @@ function sameContent(a: Snapshot, b: Snapshot): boolean {
 function attachedSides(id: string, edges: FlowEdge[]): Set<Side> {
   const sides = new Set<Side>();
   for (const e of edges) {
-    if (e.source === id && e.sourceHandle) sides.add(e.sourceHandle.slice(2) as Side);
-    if (e.target === id && e.targetHandle) sides.add(e.targetHandle.slice(2) as Side);
+    const source = e.source === id && parseHandleId(e.sourceHandle);
+    const target = e.target === id && parseHandleId(e.targetHandle);
+    if (source) sides.add(source.side);
+    if (target) sides.add(target.side);
   }
   return sides;
 }
@@ -454,10 +471,15 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (source === target) return;
       if (edges.some((e) => e.source === source && e.target === target)) return;
       get().checkpoint();
-      setDocument(nodes, [...edges, makeEdge(source, target, cleanEdgeData(pins))]);
+      const data = pins && {
+        ...pins,
+        sourceOffset: pins.sourceSide ? normalizeOffset(pins.sourceOffset) : undefined,
+        targetOffset: pins.targetSide ? normalizeOffset(pins.targetOffset) : undefined,
+      };
+      setDocument(nodes, [...edges, makeEdge(source, target, cleanEdgeData(data))]);
     },
 
-    reconnect: (edgeId, end, nodeId, pin) => {
+    reconnect: (edgeId, end, nodeId, pin, offset) => {
       const { edges, nodes } = get();
       const edge = edges.find((e) => e.id === edgeId);
       if (!edge) return;
@@ -466,7 +488,11 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       if (source === target) return;
       if (edges.some((e) => e.id !== edgeId && e.source === source && e.target === target)) return;
       const sideKey = end === 'source' ? 'sourceSide' : 'targetSide';
-      const next = withEdgeData({ ...edge, source, target }, { ...edge.data, [sideKey]: pin ?? undefined });
+      const offsetKey = end === 'source' ? 'sourceOffset' : 'targetOffset';
+      const next = withEdgeData(
+        { ...edge, source, target },
+        { ...edge.data, [sideKey]: pin ?? undefined, [offsetKey]: pin ? normalizeOffset(offset) : undefined },
+      );
       if (JSON.stringify(next) === JSON.stringify(edge)) return;
       get().checkpoint();
       setDocument(nodes, edges.map((e) => (e.id === edgeId ? next : e)));
@@ -490,7 +516,13 @@ export const useDiagram = create<DiagramState>()((set, get) => {
       get().checkpoint();
       setDocument(
         nodes,
-        edges.map((e) => (e.id === edgeId ? withEdgeData(e, { ...e.data, sourceSide: undefined, targetSide: undefined }) : e)),
+        edges.map((e) => (e.id === edgeId ? withEdgeData(e, {
+                ...e.data,
+                sourceSide: undefined,
+                targetSide: undefined,
+                sourceOffset: undefined,
+                targetOffset: undefined,
+              }) : e)),
       );
     },
 

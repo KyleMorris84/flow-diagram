@@ -1,6 +1,8 @@
 import { Handle, NodeResizer, Position, useConnection, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { memo, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
-import { handleInsets, SHAPES, shapeLayout, shapeOutline, type ShapeType } from '../../geometry/shapes';
+import { memo, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { handleId, normalizeOffset, portOffsets, portPoint } from '../../geometry/ports';
+import { SHAPES, shapeLayout, shapeOutline, type ShapeType } from '../../geometry/shapes';
 import { SIDES, type Side } from '../../geometry/types';
 import { useDiagram, type BoxNode as BoxNodeType } from '../../store/diagramStore';
 import InlineEditor from '../InlineEditor';
@@ -41,6 +43,47 @@ export function ShapeOutline({ shape, width, height }: { shape: ShapeType; width
   );
 }
 
+interface PortHandle {
+  side: Side;
+  offset?: number;
+  style: CSSProperties;
+}
+
+/**
+ * The connection points to render: evenly spaced along each side (more on
+ * bigger shapes), plus any spot an arrow is pinned to that isn't one of them
+ * (so a pinned arrow never loses its handle when its shape shrinks).
+ */
+function portHandles(shape: ShapeType, w: number, h: number, pinned: string[]): PortHandle[] {
+  const seen = new Set<string>();
+  const out: PortHandle[] = [];
+  const add = (side: Side, rawOffset: number | undefined) => {
+    const offset = normalizeOffset(rawOffset);
+    const key = handleId('s', side, offset);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const p = portPoint(shape, w, h, side, offset ?? 0.5);
+    // React Flow centres each handle on its side's edge; move it onto the outline.
+    const style: CSSProperties =
+      side === 'top'
+        ? { left: p.x, top: p.y }
+        : side === 'bottom'
+          ? { left: p.x, bottom: h - p.y }
+          : side === 'left'
+            ? { top: p.y, left: p.x }
+            : { top: p.y, right: w - p.x };
+    out.push({ side, offset, style });
+  };
+  for (const side of SIDES) {
+    for (const offset of portOffsets(shape, side === 'top' || side === 'bottom' ? w : h)) add(side, offset);
+  }
+  for (const key of pinned) {
+    const [side, offset] = key.split('@');
+    add(side as Side, offset ? Number(offset) : undefined);
+  }
+  return out;
+}
+
 function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   const editing = useDiagram((s) => s.editingId === id);
   const startEditing = useDiagram((s) => s.startEditing);
@@ -48,6 +91,17 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   const stopEditing = useDiagram((s) => s.stopEditing);
   const beginAction = useDiagram((s) => s.beginAction);
   const endAction = useDiagram((s) => s.endAction);
+  // Pinned arrow ends on this box, as `side@offset`.
+  const pinned = useDiagram(
+    useShallow((s) =>
+      s.edges.flatMap((e) => {
+        const keys: string[] = [];
+        if (e.source === id && e.data?.sourceSide) keys.push(`${e.data.sourceSide}@${e.data.sourceOffset ?? ''}`);
+        if (e.target === id && e.data?.targetSide) keys.push(`${e.data.targetSide}@${e.data.targetOffset ?? ''}`);
+        return keys;
+      }),
+    ),
+  );
   const isDropTarget = useConnection((c) => c.inProgress && c.fromNode.id !== id);
   const updateNodeInternals = useUpdateNodeInternals();
 
@@ -57,13 +111,17 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   const textSize = useElementSize(textEl);
   const layout = shapeLayout(shape, textSize, data);
   const [top, right, bottom, left] = spec.insets;
-  const insets = handleInsets(shape, layout.width, layout.height);
+  const handles = useMemo(
+    () => portHandles(shape, layout.width, layout.height, pinned),
+    [shape, layout.width, layout.height, pinned],
+  );
+  const handleKey = handles.map((p) => handleId('s', p.side, p.offset)).join(' ');
 
   // Re-measure connection points whenever the box changes size or shape, otherwise
   // React Flow can keep stale positions and arrows attach off-centre.
   useEffect(() => {
     updateNodeInternals(id);
-  }, [id, shape, layout.width, layout.height, editing, updateNodeInternals]);
+  }, [id, shape, layout.width, layout.height, editing, handleKey, updateNodeInternals]);
 
   const classes = [
     'box',
@@ -75,9 +133,6 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
   ]
     .filter(Boolean)
     .join(' ');
-
-  const handleStyle = (side: Side): CSSProperties | undefined =>
-    insets[side] ? { [side]: insets[side] } : undefined;
 
   return (
     <div
@@ -105,25 +160,25 @@ function BoxNode({ id, data, selected, dragging }: NodeProps<BoxNodeType>) {
       />
 
       {/* Invisible targets (edges end here); visible sources on top (drag to connect). */}
-      {SIDES.map((side) => (
+      {handles.map(({ side, offset, style }) => (
         <Handle
-          key={`t-${side}`}
-          id={`t-${side}`}
+          key={handleId('t', side, offset)}
+          id={handleId('t', side, offset)}
           type="target"
           position={POSITION[side]}
           className="handle-target"
-          style={handleStyle(side)}
+          style={style}
           isConnectableStart={false}
         />
       ))}
-      {SIDES.map((side) => (
+      {handles.map(({ side, offset, style }) => (
         <Handle
-          key={`s-${side}`}
-          id={`s-${side}`}
+          key={handleId('s', side, offset)}
+          id={handleId('s', side, offset)}
           type="source"
           position={POSITION[side]}
           className="handle"
-          style={handleStyle(side)}
+          style={style}
         />
       ))}
 

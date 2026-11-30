@@ -15,8 +15,8 @@ import {
 import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import type { ShapeType } from '../geometry/shapes';
-import type { Side } from '../geometry/types';
 import { pickSides } from '../geometry/anchors';
+import { parseHandleId, type Port } from '../geometry/ports';
 import { nodeRect, shapeOf, useDiagram, type BoxNode as BoxNodeType, type FlowEdge } from '../store/diagramStore';
 import AlignmentGuides from './AlignmentGuides';
 import ContextMenu, { type MenuEntry, type MenuItem } from './ContextMenu';
@@ -45,14 +45,14 @@ function pointerOf(event: MouseEvent | TouchEvent): PointerLike {
 
 /**
  * The connection dot under the pointer, if any: dropping an arrow end exactly
- * on one pins the arrow to that side.
+ * on one pins the arrow to that point.
  */
-function handleAt({ clientX, clientY }: PointerLike): { nodeId: string; side: Side } | null {
+function handleAt({ clientX, clientY }: PointerLike): (Port & { nodeId: string }) | null {
   for (const el of document.elementsFromPoint(clientX, clientY)) {
     const handle = el.closest<HTMLElement>('.react-flow__handle.handle');
     const nodeId = handle?.dataset.nodeid;
-    const side = handle?.dataset.handleid?.slice(2) as Side | undefined;
-    if (nodeId && side) return { nodeId, side };
+    const port = parseHandleId(handle?.dataset.handleid);
+    if (nodeId && port) return { nodeId, side: port.side, offset: port.offset };
   }
   return null;
 }
@@ -120,22 +120,32 @@ export default function Canvas() {
   // body, it locks to the side facing the source.
   const onConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
-      if (!state.fromNode || !state.fromHandle?.id) return;
+      const fromPort = parseHandleId(state.fromHandle?.id);
+      if (!state.fromNode || !fromPort) return;
       const from = state.fromNode.id;
-      const sourceSide = state.fromHandle.id.slice(2) as Side;
+      const sourceSide = fromPort.side;
+      const sourceOffset = fromPort.offset;
       const pointer = pointerOf(event);
       const { connect, nodes } = useDiagram.getState();
 
-      if (state.isValid && state.toHandle?.id && state.toHandle.nodeId !== from) {
-        return connect(from, state.toHandle.nodeId, { sourceSide, targetSide: state.toHandle.id.slice(2) as Side });
+      const toPort = parseHandleId(state.toHandle?.id);
+      if (state.isValid && state.toHandle && toPort && state.toHandle.nodeId !== from) {
+        return connect(from, state.toHandle.nodeId, {
+          sourceSide,
+          sourceOffset,
+          targetSide: toPort.side,
+          targetOffset: toPort.offset,
+        });
       }
       const dot = handleAt(pointer);
-      if (dot && dot.nodeId !== from) return connect(from, dot.nodeId, { sourceSide, targetSide: dot.side });
+      if (dot && dot.nodeId !== from) {
+        return connect(from, dot.nodeId, { sourceSide, sourceOffset, targetSide: dot.side, targetOffset: dot.offset });
+      }
 
       const target = nodes.find((n) => n.id === nodeIdAt(pointer, from));
       const source = nodes.find((n) => n.id === from);
       if (!target || !source) return;
-      connect(from, target.id, { sourceSide, targetSide: pickSides(nodeRect(source), nodeRect(target)).target });
+      connect(from, target.id, { sourceSide, sourceOffset, targetSide: pickSides(nodeRect(source), nodeRect(target)).target });
     },
     [],
   );
@@ -145,14 +155,14 @@ export default function Canvas() {
   const onReconnect = useCallback(() => {}, []);
 
   // `fixedEnd` is the end that stayed put; the other end was dragged. Dropped on a connection
-  // dot: pin the end to that side. Dropped on a shape's body: make it automatic. Elsewhere: no change.
+  // dot: pin the end to that point. Dropped on a shape's body: make it automatic. Elsewhere: no change.
   const onReconnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, edge: Edge, fixedEnd: 'source' | 'target') => {
       const pointer = pointerOf(event);
       const dragged = fixedEnd === 'source' ? 'target' : 'source';
       const { reconnect } = useDiagram.getState();
       const dot = handleAt(pointer);
-      if (dot) return reconnect(edge.id, dragged, dot.nodeId, dot.side);
+      if (dot) return reconnect(edge.id, dragged, dot.nodeId, dot.side, dot.offset);
       const node = nodeIdAt(pointer);
       if (node) reconnect(edge.id, dragged, node, null);
     },

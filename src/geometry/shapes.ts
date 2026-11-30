@@ -1,5 +1,3 @@
-import type { Side } from './types';
-
 export type ShapeType =
   | 'process'
   | 'terminator'
@@ -55,9 +53,9 @@ export const SHAPE_ORDER: ShapeType[] = [
   'text',
 ];
 
-const IO_SKEW = 16;
-const DOCUMENT_WAVE = 6;
-const NOTE_FOLD = 14;
+export const IO_SKEW = 16;
+export const DOCUMENT_WAVE = 6;
+export const NOTE_FOLD = 14;
 
 export interface ShapeLayout {
   width: number;
@@ -135,23 +133,6 @@ export function shapeOutline(shape: ShapeType, w: number, h: number): { body: st
     }
     case 'text':
       return null;
-  }
-}
-
-/**
- * How far each connection point sits inside the bounding box, for shapes
- * whose outline doesn't touch the middle of every side.
- */
-export function handleInsets(shape: ShapeType, w: number, h: number): Partial<Record<Side, number>> {
-  switch (shape) {
-    case 'io': {
-      const s = Math.min(IO_SKEW, w / 4);
-      return { left: s / 2, right: s / 2 };
-    }
-    case 'document':
-      return { bottom: Math.min(DOCUMENT_WAVE, h / 8) };
-    default:
-      return {};
   }
 }
 

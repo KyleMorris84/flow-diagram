@@ -191,17 +191,17 @@ export function routeOrthogonal(source: RouteEnd, target: RouteEnd): Route {
   return fallback(source, target);
 }
 
-/** The middle of a shape's side: where an arrow on that side touches it. */
-export function sidePoint(rect: Rect, side: Side): Point {
+/** A point on a shape's side (`offset` 0–1 along it; the middle by default): where an arrow on that side touches it. */
+export function sidePoint(rect: Rect, side: Side, offset = 0.5): Point {
   switch (side) {
     case 'top':
-      return { x: rect.x + rect.width / 2, y: rect.y };
+      return { x: rect.x + rect.width * offset, y: rect.y };
     case 'bottom':
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height };
+      return { x: rect.x + rect.width * offset, y: rect.y + rect.height };
     case 'left':
-      return { x: rect.x, y: rect.y + rect.height / 2 };
+      return { x: rect.x, y: rect.y + rect.height * offset };
     case 'right':
-      return { x: rect.x + rect.width, y: rect.y + rect.height / 2 };
+      return { x: rect.x + rect.width, y: rect.y + rect.height * offset };
   }
 }
 

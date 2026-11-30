@@ -188,6 +188,32 @@ describe('pinned connection points', () => {
     expect(s().edges[0].data).toEqual({ sourceSide: 'top', targetSide: 'top' });
   });
 
+  it('pins an end to a point part-way along a side', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(400, 0);
+    s().connect(a, b);
+    const edgeId = s().edges[0].id;
+    s().reconnect(edgeId, 'target', b, 'top', 0.25);
+    expect(s().edges[0]).toMatchObject({ data: { targetSide: 'top', targetOffset: 0.25 }, targetHandle: 't-top@0.25' });
+
+    // Re-pinning to the middle drops the offset; unpinning drops both.
+    s().reconnect(edgeId, 'target', b, 'top', 0.5);
+    expect(s().edges[0].data).toEqual({ targetSide: 'top' });
+    s().reconnect(edgeId, 'target', b, 'bottom', 0.75);
+    s().reconnect(edgeId, 'target', b, null, 0.75);
+    expect(s().edges[0].data).toBeUndefined();
+  });
+
+  it('new arrows keep the exact points they were drawn between', () => {
+    const a = addMeasuredBox(0, 0);
+    const b = addMeasuredBox(0, 300);
+    s().connect(a, b, { sourceSide: 'bottom', sourceOffset: 0.75, targetSide: 'top', targetOffset: 0.25 });
+    expect(s().edges[0]).toMatchObject({ sourceHandle: 's-bottom@0.75', targetHandle: 't-top@0.25' });
+    s().resetConnectionPoints(s().edges[0].id);
+    expect(s().edges[0].data).toBeUndefined();
+    expect(s().edges[0]).toMatchObject({ sourceHandle: 's-bottom', targetHandle: 't-top' });
+  });
+
   it('can move an arrow end to a different shape', () => {
     const a = addMeasuredBox(0, 0);
     const b = addMeasuredBox(400, 0);
