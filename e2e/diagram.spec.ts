@@ -659,6 +659,29 @@ test.describe('arrow label selection and snapping', () => {
     await page.keyboard.up('Alt');
     expect(Math.abs((await centreOf(page, '.edge-label')).y - (lineY - 4))).toBeLessThanOrEqual(0.5);
   });
+
+  test('a dragged label snaps to the middle of its line, with a guide across it', async ({ page }) => {
+    const { a, b } = await labelledPair(page);
+    const ra = (await nodeLocator(page, a.id).boundingBox())!;
+    const rb = (await nodeLocator(page, b.id).boundingBox())!;
+    const middleX = (ra.x + ra.width + rb.x) / 2;
+    const start = await centreOf(page, '.edge-label');
+
+    // Off to one side first, then back to just off the middle, well above the line.
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - 80, start.y - 30, { steps: 8 });
+    await page.mouse.move(start.x + (middleX - start.x) + 4, start.y - 30, { steps: 8 });
+    const held = await centreOf(page, '.edge-label');
+    expect(Math.abs(held.x - middleX)).toBeLessThanOrEqual(1);
+    // A vertical guide through the middle: an SVG line with x1 === x2.
+    const vertical = await page
+      .locator('.guide-line')
+      .evaluateAll((els) => els.filter((el) => el.getAttribute('x1') === el.getAttribute('x2')).length);
+    expect(vertical).toBeGreaterThan(0);
+    await page.mouse.up();
+    await expect(page.locator('.guide-line')).toHaveCount(0);
+  });
 });
 
 test.describe('pinned connection points', () => {

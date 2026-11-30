@@ -1,8 +1,7 @@
 import { BaseEdge, EdgeLabelRenderer, Position, useStoreApi, type EdgeProps } from '@xyflow/react';
 import { memo, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { axisDirection, nearestFraction, pointAlong, roundedPath, routeOrthogonal } from '../../geometry/routing';
-import type { Axis } from '../../geometry/axis';
-import { snapRect } from '../../geometry/snap';
+import { snapLabel } from '../../geometry/labelSnap';
 import type { Point, Rect, Side } from '../../geometry/types';
 import { useShallow } from 'zustand/react/shallow';
 import { nodeRect, useDiagram, type FlowEdge } from '../../store/diagramStore';
@@ -175,27 +174,6 @@ function labelRects(store: ReturnType<typeof useStoreApi>, exceptId: string): Re
       const r = el.getBoundingClientRect();
       return { x: (r.left - origin.left - tx) / zoom, y: (r.top - origin.top - ty) / zoom, width: r.width / zoom, height: r.height / zoom };
     });
-}
-
-/**
- * Snapping for a dragged label: first onto its own line (centred on it), then
- * into line with shapes and other labels, with the usual guides and spacing markers.
- */
-function snapLabel(centre: Point, size: { width: number; height: number }, route: Point[], others: Rect[], threshold: number) {
-  let dx = 0;
-  let dy = 0;
-  const axes: Axis[] = ['x', 'y'];
-  const near = pointAlong(route, nearestFraction(route, centre));
-  if (near.orientation === 'horizontal' && Math.abs(centre.y - near.y) <= threshold) {
-    dy = near.y - centre.y;
-    axes.splice(axes.indexOf('y'), 1);
-  } else if (near.orientation === 'vertical' && Math.abs(centre.x - near.x) <= threshold) {
-    dx = near.x - centre.x;
-    axes.splice(axes.indexOf('x'), 1);
-  }
-  const rect = { x: centre.x + dx - size.width / 2, y: centre.y + dy - size.height / 2, ...size };
-  const snap = snapRect(rect, others, threshold, axes);
-  return { ...snap, dx: dx + snap.dx, dy: dy + snap.dy };
 }
 
 interface EdgeLabelProps {
